@@ -28,6 +28,8 @@ export interface TranscriptSegment {
   emoji?: string;
 }
 
+export type CaptionBackdropStyle = 'none' | 'dark' | 'frost' | 'accent';
+
 export interface CaptionStyleConfig {
   presetId: string;
   fontFamily: string;
@@ -38,6 +40,10 @@ export interface CaptionStyleConfig {
   letterSpacing: number;
   positionX: number;
   positionY: number;
+  wordsPerCaption: number;
+  linesPerCaption: 1 | 2 | 3;
+  lineHeight: number;
+  backdropStyle: CaptionBackdropStyle;
   fillColor: string;
   outlineColor: string;
   outlineWidth: number;
@@ -65,6 +71,7 @@ export interface MediaAssetItem {
   resolution: string;
   fileSizeLabel?: string;
   videoUrl?: string;
+  file?: File;
   sceneTheme: 'studio' | 'podcast' | 'desk';
 }
 
@@ -77,6 +84,7 @@ export interface AudioTrackItem {
   durationSeconds?: number;
   fileSizeLabel?: string;
   audioUrl?: string;
+  file?: File;
   active?: boolean;
 }
 

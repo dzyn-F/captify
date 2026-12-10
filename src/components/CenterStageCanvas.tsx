@@ -18,6 +18,7 @@ import {
   TranscriptSegment,
 } from '../types/editor';
 import { formatTimecode } from '../utils/timecode';
+import { splitWordsIntoLines } from '../utils/captionsParser';
 
 interface CenterStageCanvasProps {
   currentTime: number;
@@ -108,7 +109,14 @@ export const CenterStageCanvas: React.FC<CenterStageCanvasProps> = ({
       : 'aspect-square';
 
   // Compute active word index within the current segment for karaoke / word-highlight animation
-  const words = activeSegment ? activeSegment.text.split(' ') : [];
+  const words = activeSegment
+    ? activeSegment.text.trim().split(/\s+/).filter(Boolean)
+    : [];
+  const effectiveLines: 1 | 2 | 3 =
+    styleConfig.wordsPerCaption <= 1 || words.length <= 1
+      ? 1
+      : styleConfig.linesPerCaption;
+  const wordLines = splitWordsIntoLines(words, effectiveLines);
   const segDuration = activeSegment
     ? Math.max(0.1, activeSegment.end - activeSegment.start)
     : 1;
@@ -127,6 +135,15 @@ export const CenterStageCanvas: React.FC<CenterStageCanvasProps> = ({
       : styleConfig.alignment === 'right'
       ? 'text-right items-end'
       : 'text-center items-center';
+
+  const backdropClass =
+    styleConfig.backdropStyle === 'dark'
+      ? 'bg-[#0B0E14]/88 px-3 py-1.5 rounded-xl border border-white/10 shadow-lg'
+      : styleConfig.backdropStyle === 'frost'
+      ? 'bg-slate-900/55 backdrop-blur-md px-3 py-1.5 rounded-xl border border-white/20 shadow-lg'
+      : styleConfig.backdropStyle === 'accent'
+      ? 'bg-[#6366F1] px-3 py-1.5 rounded-xl shadow-lg'
+      : '';
 
   const cycleZoom = () => {
     const idx = ZOOM_STEPS.indexOf(zoomPercent);
@@ -208,7 +225,7 @@ export const CenterStageCanvas: React.FC<CenterStageCanvasProps> = ({
                     top: `${50 + styleConfig.positionY * 0.82}%`,
                     transform: `translate(${-(50 + styleConfig.positionX)}%, ${-(50 + styleConfig.positionY)}%)`,
                   }}
-                  className={`absolute z-10 w-fit max-w-[88%] px-2 flex flex-col pointer-events-none ${alignmentClass}`}
+                  className={`absolute z-10 w-fit max-w-[90%] px-2 flex flex-col pointer-events-none ${alignmentClass}`}
                 >
                   <div
                     style={{
@@ -216,7 +233,7 @@ export const CenterStageCanvas: React.FC<CenterStageCanvasProps> = ({
                       fontSize: `${previewFontSize}px`,
                       letterSpacing: `${styleConfig.letterSpacing}px`,
                       textDecoration: styleConfig.underline ? 'underline' : 'none',
-                      lineHeight: 1.18,
+                      lineHeight: styleConfig.lineHeight,
                       WebkitTextStroke:
                         strokeWidth > 0
                           ? `${strokeWidth}px ${styleConfig.outlineColor}`
@@ -226,43 +243,60 @@ export const CenterStageCanvas: React.FC<CenterStageCanvasProps> = ({
                         ? '0 4px 14px rgba(0,0,0,0.85)'
                         : 'none',
                     }}
-                    className={`font-extrabold tracking-tight transition-transform duration-150 ${
+                    className={`font-extrabold tracking-tight transition-transform duration-150 flex flex-col ${alignmentClass} ${
                       styleConfig.uppercase ? 'uppercase' : ''
-                    }`}
+                    } ${backdropClass}`}
                   >
-                    {styleConfig.autoEmojis && activeSegment.emoji && (
-                      <span className="mr-1.5 inline-block align-baseline">
-                        {activeSegment.emoji}
-                      </span>
-                    )}
-                    {words.map((word, idx) => {
-                      const isEmphasized = activeSegment.highlightWords.some(
-                        (hw) => hw.toLowerCase() === word.toLowerCase()
-                      );
-                      const isCurrentWord = idx === activeWordIdx;
-                      const isHighlighted =
-                        styleConfig.animationType === 'karaoke-sweep'
-                          ? idx <= activeWordIdx
-                          : isEmphasized || (isPlaying && isCurrentWord);
-
-                      return (
-                        <span
-                          key={`${activeSegment.id}-prev-${idx}`}
-                          style={{
-                            color: isHighlighted
-                              ? styleConfig.highlightColor
-                              : styleConfig.fillColor,
-                            transform:
-                              isPlaying && isCurrentWord
-                                ? 'scale(1.06)'
-                                : 'scale(1)',
-                          }}
-                          className="inline-block mr-[0.28em] transition-transform duration-100"
+                    {(() => {
+                      let globalIdx = 0;
+                      return wordLines.map((lineWords, lineIdx) => (
+                        <div
+                          key={`${activeSegment.id}-line-${lineIdx}`}
+                          className="whitespace-nowrap flex items-baseline flex-nowrap"
                         >
-                          {word}
-                        </span>
-                      );
-                    })}
+                          {lineIdx === 0 &&
+                            styleConfig.autoEmojis &&
+                            activeSegment.emoji && (
+                              <span className="mr-1.5 inline-block align-baseline">
+                                {activeSegment.emoji}
+                              </span>
+                            )}
+                          {lineWords.map((word, wordInLineIdx) => {
+                            const idx = globalIdx++;
+                            const isEmphasized = activeSegment.highlightWords.some(
+                              (hw) => hw.toLowerCase() === word.toLowerCase()
+                            );
+                            const isCurrentWord = idx === activeWordIdx;
+                            const isHighlighted =
+                              styleConfig.animationType === 'karaoke-sweep'
+                                ? idx <= activeWordIdx
+                                : isEmphasized || (isPlaying && isCurrentWord);
+
+                            return (
+                              <span
+                                key={`${activeSegment.id}-prev-${idx}`}
+                                style={{
+                                  color: isHighlighted
+                                    ? styleConfig.highlightColor
+                                    : styleConfig.fillColor,
+                                  transform:
+                                    isPlaying && isCurrentWord
+                                      ? 'scale(1.06)'
+                                      : 'scale(1)',
+                                }}
+                                className={`inline-block transition-transform duration-100 ${
+                                  wordInLineIdx < lineWords.length - 1
+                                    ? 'mr-[0.28em]'
+                                    : ''
+                                }`}
+                              >
+                                {word}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      ));
+                    })()}
                   </div>
                 </div>
               )}

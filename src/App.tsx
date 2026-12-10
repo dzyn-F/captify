@@ -25,7 +25,13 @@ import { BottomTimeline } from './components/BottomTimeline';
 import { ExportModal } from './components/ExportModal';
 import { formatTimeMMSS } from './utils/timecode';
 import { resolveNonOverlappingStart } from './utils/timeline';
-import { parseCaptionFileContent } from './utils/captionsParser';
+import {
+  buildSrtFromChunks,
+  parseCaptionFileContent,
+  regroupSegmentsByWordCount,
+  type WhisperChunk,
+} from './utils/captionsParser';
+import { extractMono16kAudio } from './utils/audioExtractor';
 
 interface EditorSnapshot {
   segments: TranscriptSegment[];
@@ -67,6 +73,35 @@ export default function App() {
   const [selectedAudioClipId, setSelectedAudioClipId] = useState<string | null>(null);
   const [isExportOpen, setIsExportOpen] = useState<boolean>(false);
   const audioPlayerRef = useRef<HTMLAudioElement>(null);
+
+  // Client-side Whisper transcription state & worker ref
+  const [isTranscribing, setIsTranscribing] = useState<boolean>(false);
+  const [transcribeStatus, setTranscribeStatus] = useState<string | null>(null);
+  const [transcribeProgress, setTranscribeProgress] = useState<number | null>(null);
+  const [transcribeError, setTranscribeError] = useState<string | null>(null);
+  const [srtDownloadUrl, setSrtDownloadUrl] = useState<string | null>(null);
+  const [srtFileName, setSrtFileName] = useState<string>('captions.srt');
+  const transcribeWorkerRef = useRef<Worker | null>(null);
+  const srtUrlRef = useRef<string | null>(null);
+  const lastAsrSourceRef = useRef<{
+    chunks: WhisperChunk[];
+    text: string;
+    durationSeconds: number;
+    timelineOffset: number;
+    baseName: string;
+  } | null>(null);
+  const sourceSegmentsRef = useRef<TranscriptSegment[] | null>(null);
+
+  useEffect(() => {
+    return () => {
+      transcribeWorkerRef.current?.terminate();
+      transcribeWorkerRef.current = null;
+      if (srtUrlRef.current) {
+        URL.revokeObjectURL(srtUrlRef.current);
+        srtUrlRef.current = null;
+      }
+    };
+  }, []);
 
   const pushHistory = useCallback(
     (nextSegments: TranscriptSegment[], nextStyle: CaptionStyleConfig) => {
@@ -353,116 +388,190 @@ export default function App() {
     const nextSegments = segments.map((seg) =>
       seg.id === id ? { ...seg, text: newText } : seg
     );
+    lastAsrSourceRef.current = null;
+    sourceSegmentsRef.current = nextSegments;
     pushHistory(nextSegments, styleConfig);
   };
 
-  const handleAutoCaption = (
-    language: string
-  ): { ok: boolean; message: string } => {
-    const hasTimelineMedia =
-      timelineVideoClips.length > 0 ||
-      timelineAudioClips.length > 0 ||
-      Boolean(activeMedia?.videoUrl) ||
-      Boolean(activeAudio?.audioUrl);
+  const transcribe = async (language: string): Promise<void> => {
+    if (isTranscribing) return;
 
-    if (!hasTimelineMedia) {
-      return {
-        ok: false,
-        message: 'Import or place a video or audio clip first to auto-caption.',
-      };
+    const selectedTimelineClip = selectedVideoClipId
+      ? timelineVideoClips.find((c) => c.id === selectedVideoClipId)
+      : undefined;
+
+    const targetMedia =
+      (selectedTimelineClip
+        ? mediaClips.find((m) => m.id === selectedTimelineClip.mediaId)
+        : undefined) ?? activeMedia;
+
+    if (!targetMedia || (!targetMedia.file && !targetMedia.videoUrl)) {
+      setTranscribeError('No video selected. Import and select a video clip first.');
+      setTranscribeStatus(null);
+      setTranscribeProgress(null);
+      return;
     }
 
-    // Build timed segments aligned to the loaded video/audio span
-    const sourceRanges =
-      timelineVideoClips.length > 0
-        ? timelineVideoClips.map((c) => ({ start: c.start, end: c.end, title: c.title }))
-        : timelineAudioClips.length > 0
-        ? timelineAudioClips.map((c) => ({ start: c.start, end: c.end, title: c.title }))
-        : [
-            {
-              start: 0,
-              end:
-                activeMedia?.durationSeconds ??
-                activeAudio?.durationSeconds ??
-                TOTAL_DURATION,
-              title: activeMedia?.title ?? activeAudio?.title ?? 'Clip',
-            },
-          ];
-
-    const phrasePool: Record<string, string[]> = {
-      'English (US)': [
-        'Welcome back — let us jump straight into this clip',
-        'Pay close attention to this key moment right here',
-        'Here is how everything comes together on screen',
-        'Stay tuned for the final reveal at the end',
-      ],
-      Spanish: [
-        'Bienvenidos de nuevo — vamos directo al contenido',
-        'Presta mucha atención a este momento clave',
-        'Así es como todo encaja perfectamente aquí',
-        'Quédate hasta el final para ver el resultado',
-      ],
-      French: [
-        'Bienvenue — passons directement à cet extrait',
-        'Regardez bien ce moment important juste ici',
-        'Voici comment tout prend forme à l’écran',
-        'Restez jusqu’à la fin pour la suite',
-      ],
-      German: [
-        'Willkommen zurück — starten wir direkt in den Clip',
-        'Achte genau auf diesen entscheidenden Moment hier',
-        'So fügt sich am Ende alles perfekt zusammen',
-        'Bleib dran bis zum finalen Ergebnis',
-      ],
-      Portuguese: [
-        'Bem-vindo de volta — vamos direto para este clipe',
-        'Preste atenção neste momento principal aqui',
-        'Veja como tudo se conecta perfeitamente na tela',
-        'Fique até o final para conferir o resultado',
-      ],
+    const languageMap: Record<string, string> = {
+      'English (US)': 'english',
+      Spanish: 'spanish',
+      French: 'french',
+      German: 'german',
+      Portuguese: 'portuguese',
     };
+    const whisperLang = languageMap[language] ?? 'english';
 
-    const phrases = phrasePool[language] ?? phrasePool['English (US)'];
-    const generated: TranscriptSegment[] = [];
-    let phraseIdx = 0;
+    if (srtUrlRef.current) {
+      URL.revokeObjectURL(srtUrlRef.current);
+      srtUrlRef.current = null;
+    }
+    setSrtDownloadUrl(null);
+    setTranscribeError(null);
+    setTranscribeProgress(0);
+    setTranscribeStatus('Extracting 16 kHz mono audio...');
+    setIsTranscribing(true);
 
-    for (const range of sourceRanges) {
-      let cursor = range.start;
-      while (cursor < range.end - 0.5) {
-        const segEnd = Number(Math.min(range.end, cursor + 3).toFixed(2));
-        const text = phrases[phraseIdx % phrases.length];
-        const words = text
-          .split(/\s+/)
-          .filter((w) => w.replace(/[^a-zA-Z0-9]/g, '').length >= 5);
-        generated.push({
-          id: `seg-auto-${Date.now()}-${generated.length + 1}`,
-          start: Number(cursor.toFixed(2)),
-          end: segEnd,
-          speaker: 'Speaker 1',
-          text,
-          highlightWords: words.slice(0, 2),
-        });
-        cursor = segEnd;
-        phraseIdx += 1;
+    try {
+      const { audio, durationSeconds } = await extractMono16kAudio({
+        file: targetMedia.file,
+        url: targetMedia.videoUrl,
+      });
+
+      if (!transcribeWorkerRef.current) {
+        transcribeWorkerRef.current = new Worker(
+          new URL('./workers/transcribeWorker.ts', import.meta.url),
+          { type: 'module' }
+        );
       }
-    }
+      const worker = transcribeWorkerRef.current;
+      const requestId = `tx-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
-    if (generated.length === 0) {
-      return {
-        ok: false,
-        message: 'Selected media clip is too short to auto-caption.',
+      const result = await new Promise<{
+        text: string;
+        chunks: WhisperChunk[];
+        device: string;
+      }>((resolve, reject) => {
+        const cleanup = () => {
+          worker.removeEventListener('message', handleMessage);
+          worker.removeEventListener('error', handleWorkerError);
+        };
+
+        const handleMessage = (
+          event: MessageEvent<{
+            type: 'status' | 'progress' | 'result' | 'error';
+            requestId?: string;
+            status?: string;
+            progress?: number;
+            message?: string;
+            text?: string;
+            chunks?: WhisperChunk[];
+            device?: string;
+          }>
+        ) => {
+          const data = event.data;
+          if (!data || data.requestId !== requestId) return;
+
+          if (data.type === 'status' || data.type === 'progress') {
+            if (data.message) setTranscribeStatus(data.message);
+            if (typeof data.progress === 'number') {
+              setTranscribeProgress(data.progress);
+            }
+          } else if (data.type === 'result') {
+            cleanup();
+            resolve({
+              text: data.text ?? '',
+              chunks: data.chunks ?? [],
+              device: data.device ?? 'wasm',
+            });
+          } else if (data.type === 'error') {
+            cleanup();
+            reject(new Error(data.message || 'Transcription failed.'));
+          }
+        };
+
+        const handleWorkerError = (err: ErrorEvent) => {
+          cleanup();
+          reject(new Error(err.message || 'Transcription worker encountered an error.'));
+        };
+
+        worker.addEventListener('message', handleMessage);
+        worker.addEventListener('error', handleWorkerError);
+        worker.postMessage(
+          {
+            type: 'transcribe',
+            requestId,
+            audio,
+            language: whisperLang,
+          },
+          [audio.buffer]
+        );
+      });
+
+      const { srtText, segments: parsedSegments } = buildSrtFromChunks(
+        result.chunks,
+        result.text,
+        durationSeconds,
+        styleConfig.wordsPerCaption
+      );
+
+      if (parsedSegments.length === 0 || !srtText) {
+        throw new Error('No speech was detected in this video.');
+      }
+
+      const matchingTimelineClip =
+        selectedTimelineClip ??
+        timelineVideoClips.find((c) => c.mediaId === targetMedia.id);
+
+      const timelineOffset = matchingTimelineClip
+        ? Math.max(
+            0,
+            matchingTimelineClip.start - (matchingTimelineClip.sourceOffset ?? 0)
+          )
+        : 0;
+
+      const timelineSegments = parsedSegments.map((seg) => ({
+        ...seg,
+        start: Number((seg.start + timelineOffset).toFixed(2)),
+        end: Number((seg.end + timelineOffset).toFixed(2)),
+      }));
+
+      const baseName = targetMedia.title.replace(/\.[^.]+$/, '') || 'captions';
+      lastAsrSourceRef.current = {
+        chunks: result.chunks,
+        text: result.text,
+        durationSeconds,
+        timelineOffset,
+        baseName,
       };
-    }
+      sourceSegmentsRef.current = null;
 
-    pushHistory(generated, styleConfig);
-    setSelectedSegmentId(generated[0].id);
-    setSelectedVideoClipId(null);
-    setSelectedAudioClipId(null);
-    setCurrentTime(generated[0].start + 0.05);
-    return {
-      ok: true,
-      message: `Generated ${generated.length} timed captions (${language}).`,
-    };
+      const srtBlob = new Blob([srtText], {
+        type: 'application/x-subrip;charset=utf-8',
+      });
+      const downloadUrl = URL.createObjectURL(srtBlob);
+      srtUrlRef.current = downloadUrl;
+
+      setSrtDownloadUrl(downloadUrl);
+      setSrtFileName(`${baseName}.srt`);
+
+      pushHistory(timelineSegments, styleConfig);
+      setSelectedSegmentId(timelineSegments[0].id);
+      setSelectedVideoClipId(null);
+      setSelectedAudioClipId(null);
+      setCurrentTime(Number((timelineSegments[0].start + 0.01).toFixed(2)));
+      setTranscribeProgress(100);
+      setTranscribeStatus(
+        `Generated ${timelineSegments.length} captions (${result.device.toUpperCase()}).`
+      );
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Unable to transcribe this video.';
+      setTranscribeError(msg);
+      setTranscribeStatus(null);
+      setTranscribeProgress(null);
+    } finally {
+      setIsTranscribing(false);
+    }
   };
 
   const handleUploadCaptionFile = async (
@@ -490,14 +599,22 @@ export default function App() {
         });
       }
 
-      pushHistory(normalized, styleConfig);
-      setSelectedSegmentId(normalized[0].id);
+      lastAsrSourceRef.current = null;
+      sourceSegmentsRef.current = normalized;
+      const chunked = regroupSegmentsByWordCount(
+        normalized,
+        styleConfig.wordsPerCaption
+      );
+      const finalSegments = chunked.length > 0 ? chunked : normalized;
+
+      pushHistory(finalSegments, styleConfig);
+      setSelectedSegmentId(finalSegments[0].id);
       setSelectedVideoClipId(null);
       setSelectedAudioClipId(null);
-      setCurrentTime(normalized[0].start + 0.05);
+      setCurrentTime(finalSegments[0].start + 0.05);
       return {
         ok: true,
-        message: `Loaded ${normalized.length} captions from ${file.name}.`,
+        message: `Loaded ${finalSegments.length} captions from ${file.name}.`,
       };
     } catch {
       return {
@@ -534,6 +651,8 @@ export default function App() {
       highlightWords,
     };
     const nextSegments = [...segments, newSeg].sort((a, b) => a.start - b.start);
+    lastAsrSourceRef.current = null;
+    sourceSegmentsRef.current = nextSegments;
     pushHistory(nextSegments, styleConfig);
     setSelectedSegmentId(newSeg.id);
     setSelectedVideoClipId(null);
@@ -543,6 +662,8 @@ export default function App() {
 
   const handleDeleteSegment = (id: string) => {
     const nextSegments = segments.filter((s) => s.id !== id);
+    lastAsrSourceRef.current = null;
+    sourceSegmentsRef.current = nextSegments;
     pushHistory(nextSegments, styleConfig);
     if (selectedSegmentId === id) {
       setSelectedSegmentId(nextSegments[0]?.id ?? null);
@@ -550,6 +671,8 @@ export default function App() {
   };
 
   const handleClearSegments = () => {
+    lastAsrSourceRef.current = null;
+    sourceSegmentsRef.current = null;
     if (segments.length === 0) return;
     pushHistory([], styleConfig);
     setSelectedSegmentId(null);
@@ -639,6 +762,8 @@ export default function App() {
     const nextSegments = segments.flatMap((seg) =>
       seg.id === target.id ? [firstHalf, secondHalf] : [seg]
     );
+    lastAsrSourceRef.current = null;
+    sourceSegmentsRef.current = nextSegments;
     pushHistory(nextSegments, styleConfig);
     setSelectedSegmentId(secondHalf.id);
   };
@@ -660,12 +785,79 @@ export default function App() {
     }
     if (!selectedSegmentId) return;
     const nextSegments = segments.filter((s) => s.id !== selectedSegmentId);
+    lastAsrSourceRef.current = null;
+    sourceSegmentsRef.current = nextSegments;
     pushHistory(nextSegments, styleConfig);
     setSelectedSegmentId(nextSegments[0]?.id ?? null);
   };
 
   const handleChangeStyle = (patch: Partial<CaptionStyleConfig>) => {
     const nextStyle = { ...styleConfig, ...patch };
+    const nextWordCount =
+      patch.wordsPerCaption !== undefined
+        ? Math.min(8, Math.max(1, Math.round(patch.wordsPerCaption)))
+        : styleConfig.wordsPerCaption;
+    nextStyle.wordsPerCaption = nextWordCount;
+
+    if (
+      patch.wordsPerCaption !== undefined &&
+      nextWordCount !== styleConfig.wordsPerCaption &&
+      segments.length > 0
+    ) {
+      let nextSegments = segments;
+
+      if (lastAsrSourceRef.current) {
+        const src = lastAsrSourceRef.current;
+        const { srtText, segments: parsedSegments } = buildSrtFromChunks(
+          src.chunks,
+          src.text,
+          src.durationSeconds,
+          nextWordCount
+        );
+        if (parsedSegments.length > 0 && srtText) {
+          nextSegments = parsedSegments.map((seg) => ({
+            ...seg,
+            start: Number((seg.start + src.timelineOffset).toFixed(2)),
+            end: Number((seg.end + src.timelineOffset).toFixed(2)),
+          }));
+          if (srtUrlRef.current) {
+            URL.revokeObjectURL(srtUrlRef.current);
+          }
+          const srtBlob = new Blob([srtText], {
+            type: 'application/x-subrip;charset=utf-8',
+          });
+          const downloadUrl = URL.createObjectURL(srtBlob);
+          srtUrlRef.current = downloadUrl;
+          setSrtDownloadUrl(downloadUrl);
+          setSrtFileName(`${src.baseName}.srt`);
+          setTranscribeStatus(
+            `Updated to ${nextSegments.length} captions (${nextWordCount} ${
+              nextWordCount === 1 ? 'word' : 'words'
+            }/caption).`
+          );
+        }
+      } else {
+        if (!sourceSegmentsRef.current) {
+          sourceSegmentsRef.current = segments;
+        }
+        const regrouped = regroupSegmentsByWordCount(
+          sourceSegmentsRef.current,
+          nextWordCount
+        );
+        if (regrouped.length > 0) {
+          nextSegments = regrouped;
+        }
+      }
+
+      pushHistory(nextSegments, nextStyle);
+      const matchingAtPlayhead =
+        nextSegments.find(
+          (seg) => currentTime >= seg.start && currentTime < seg.end
+        ) ?? nextSegments[0];
+      setSelectedSegmentId(matchingAtPlayhead?.id ?? null);
+      return;
+    }
+
     pushHistory(segments, nextStyle);
   };
 
@@ -679,7 +871,7 @@ export default function App() {
   };
 
   const handleResetStyle = () => {
-    pushHistory(segments, DEFAULT_STYLE_CONFIG);
+    handleChangeStyle(DEFAULT_STYLE_CONFIG);
   };
 
   const handleModeChange = (mode: TopMode) => {
@@ -715,6 +907,7 @@ export default function App() {
         resolution: 'Video',
         fileSizeLabel: `${sizeMb} MB`,
         videoUrl: objectUrl,
+        file,
         sceneTheme: 'studio',
       };
 
@@ -800,6 +993,7 @@ export default function App() {
         duration: '00:24',
         fileSizeLabel: `${sizeMb} MB`,
         audioUrl: objectUrl,
+        file,
       };
 
       setAudioTracks((prev) => [newTrack, ...prev]);
@@ -885,11 +1079,27 @@ export default function App() {
                 onSearchChange={setSearchQuery}
                 onSelectSegment={handleSelectSegment}
                 onUpdateSegmentText={handleUpdateSegmentText}
-                onAutoCaption={handleAutoCaption}
+                onAutoCaption={transcribe}
+                isTranscribing={isTranscribing}
+                transcribeStatus={transcribeStatus}
+                transcribeProgress={transcribeProgress}
+                transcribeError={transcribeError}
+                srtDownloadUrl={srtDownloadUrl}
+                srtFileName={srtFileName}
                 onUploadCaptionFile={handleUploadCaptionFile}
                 onAddManualCaption={handleAddManualCaption}
                 onDeleteSegment={handleDeleteSegment}
-                onClearSegments={handleClearSegments}
+                onClearSegments={() => {
+                  handleClearSegments();
+                  setTranscribeError(null);
+                  setTranscribeStatus(null);
+                  setTranscribeProgress(null);
+                  if (srtUrlRef.current) {
+                    URL.revokeObjectURL(srtUrlRef.current);
+                    srtUrlRef.current = null;
+                  }
+                  setSrtDownloadUrl(null);
+                }}
                 mediaClips={mediaClips}
                 activeMediaId={activeMediaId}
                 onSelectMedia={handleSelectMedia}

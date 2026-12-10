@@ -4,22 +4,27 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Download,
   FileUp,
   Film,
   GripVertical,
   Layers,
+  Loader2,
   PenLine,
   Plus,
   Search,
   Sparkles,
   Trash2,
+  Type,
   Upload,
   User,
   Volume2,
+  RotateCcw,
 } from 'lucide-react';
 import {
   AudioTrackItem,
   CaptionAnimationType,
+  CaptionBackdropStyle,
   CaptionPreset,
   CaptionStyleConfig,
   MediaAssetItem,
@@ -27,6 +32,7 @@ import {
   TranscriptSegment,
 } from '../types/editor';
 import { formatTimeMMSS } from '../utils/timecode';
+import { splitWordsIntoLines } from '../utils/captionsParser';
 
 interface ActionFeedback {
   ok: boolean;
@@ -41,7 +47,13 @@ interface LeftWorkspacePanelProps {
   onSearchChange: (q: string) => void;
   onSelectSegment: (segment: TranscriptSegment) => void;
   onUpdateSegmentText: (id: string, newText: string) => void;
-  onAutoCaption: (language: string) => ActionFeedback;
+  onAutoCaption: (language: string) => Promise<void>;
+  isTranscribing: boolean;
+  transcribeStatus: string | null;
+  transcribeProgress: number | null;
+  transcribeError: string | null;
+  srtDownloadUrl: string | null;
+  srtFileName: string;
   onUploadCaptionFile: (file: File) => Promise<ActionFeedback>;
   onAddManualCaption: (payload: {
     text: string;
@@ -103,6 +115,12 @@ export const LeftWorkspacePanel: React.FC<LeftWorkspacePanelProps> = ({
   onSelectSegment,
   onUpdateSegmentText,
   onAutoCaption,
+  isTranscribing,
+  transcribeStatus,
+  transcribeProgress,
+  transcribeError,
+  srtDownloadUrl,
+  srtFileName,
   onUploadCaptionFile,
   onAddManualCaption,
   onDeleteSegment,
@@ -129,7 +147,6 @@ export const LeftWorkspacePanel: React.FC<LeftWorkspacePanelProps> = ({
   // Overhauled Transcript panel state
   const [expandedOption, setExpandedOption] = useState<'auto' | 'manual' | null>(null);
   const [autoLanguage, setAutoLanguage] = useState<string>('English (US)');
-  const [autoFeedback, setAutoFeedback] = useState<ActionFeedback | null>(null);
   const [uploadFeedback, setUploadFeedback] = useState<ActionFeedback | null>(null);
   const [isDraggingCaptionFile, setIsDraggingCaptionFile] = useState(false);
   const [manualText, setManualText] = useState('');
@@ -366,13 +383,326 @@ export const LeftWorkspacePanel: React.FC<LeftWorkspacePanelProps> = ({
     );
   }
 
-  if (activeTab === 'presets' || activeTab === 'style') {
+  if (activeTab === 'style') {
+    const wordCount = styleConfig.wordsPerCaption;
+    const isMultiWord = wordCount > 1;
+    const effectiveLines: 1 | 2 | 3 = isMultiWord ? styleConfig.linesPerCaption : 1;
+
+    const activeSeg = segments.find((s) => s.id === activeSegmentId) ?? segments[0];
+    const sampleWordsPool = (
+      activeSeg?.text || 'Turns raw clips into viral shorts fast'
+    )
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    const previewWords =
+      sampleWordsPool.length >= wordCount
+        ? sampleWordsPool.slice(0, wordCount)
+        : [
+            ...sampleWordsPool,
+            ...['viral', 'clips', 'fast', 'today', 'now', 'here', 'always', 'look'].slice(
+              0,
+              Math.max(0, wordCount - sampleWordsPool.length)
+            ),
+          ];
+    const previewLines = splitWordsIntoLines(previewWords, effectiveLines);
+
+    const previewBackdropClass =
+      styleConfig.backdropStyle === 'dark'
+        ? 'bg-[#0B0E14]/90 px-3 py-1.5 rounded-lg border border-white/10'
+        : styleConfig.backdropStyle === 'frost'
+        ? 'bg-slate-900/60 backdrop-blur-md px-3 py-1.5 rounded-lg border border-white/20'
+        : styleConfig.backdropStyle === 'accent'
+        ? 'bg-[#6366F1] px-3 py-1.5 rounded-lg'
+        : '';
+
+    return (
+      <section
+        aria-label="Caption Style"
+        className="w-[320px] shrink-0 bg-[#131722] border-r border-[#1E2433] flex flex-col min-h-0"
+      >
+        <div className="px-4 py-3.5 border-b border-[#1E2433] flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-2">
+            <Type className="w-4 h-4 text-[#6366F1]" />
+            <h2 className="text-sm font-semibold text-white">Caption Style</h2>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              onChangeStyleConfig({
+                wordsPerCaption: 3,
+                linesPerCaption: 2,
+                lineHeight: 1.18,
+                backdropStyle: 'none',
+              })
+            }
+            title="Reset caption layout"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium text-slate-400 hover:text-white hover:bg-[#1E2433] transition-colors"
+          >
+            <RotateCcw className="w-3 h-3" />
+            <span>Reset</span>
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto studio-scroll p-3 space-y-3">
+          {/* Live Layout Mini Preview */}
+          <div className="rounded-xl border border-[#1E2433] bg-[#0B0E14] p-3.5 flex flex-col items-center justify-center min-h-[86px]">
+            <div
+              style={{
+                fontFamily: styleConfig.fontFamily,
+                lineHeight: styleConfig.lineHeight,
+              }}
+              className={`flex flex-col items-center text-center font-extrabold text-[15px] tracking-tight ${
+                styleConfig.uppercase ? 'uppercase' : ''
+              } ${previewBackdropClass}`}
+            >
+              {previewLines.map((line, lineIdx) => (
+                <div key={`style-prev-line-${lineIdx}`} className="whitespace-nowrap">
+                  {line.map((w, wIdx) => (
+                    <span
+                      key={`style-prev-w-${lineIdx}-${wIdx}`}
+                      style={{
+                        color:
+                          lineIdx === 0 && wIdx === 0
+                            ? styleConfig.highlightColor
+                            : styleConfig.fillColor,
+                      }}
+                      className={wIdx < line.length - 1 ? 'mr-1.5' : ''}
+                    >
+                      {w}
+                    </span>
+                  ))}
+                </div>
+              ))}
+            </div>
+            <span className="mt-2 text-[10px] font-mono-tabular text-slate-500">
+              {wordCount} {wordCount === 1 ? 'word' : 'words'} ·{' '}
+              {effectiveLines} {effectiveLines === 1 ? 'line' : 'lines'}
+            </span>
+          </div>
+
+          {/* 1. Word Count per Caption */}
+          <div className="rounded-xl border border-[#1E2433] bg-[#0B0E14]/65 p-3 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <div>
+                <span className="text-xs font-semibold text-white block">
+                  Words per Caption
+                </span>
+                <span className="text-[11px] text-slate-400 block">
+                  Control how many words appear at once
+                </span>
+              </div>
+              <span className="px-2 py-0.5 rounded-md bg-[#1E2433] border border-[#2C354B] text-[11px] font-mono-tabular font-semibold text-[#FBBF24] shrink-0">
+                {wordCount} {wordCount === 1 ? 'word' : 'words'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-6 gap-1.5">
+              {[1, 2, 3, 4, 5, 6].map((count) => {
+                const active = wordCount === count;
+                return (
+                  <button
+                    key={count}
+                    type="button"
+                    onClick={() => onChangeStyleConfig({ wordsPerCaption: count })}
+                    className={`py-1.5 rounded-lg border text-xs font-mono-tabular font-semibold transition-colors ${
+                      active
+                        ? 'bg-[#6366F1] border-[#6366F1] text-white'
+                        : 'bg-[#131722] border-[#1E2433] text-slate-300 hover:border-[#2E374D] hover:text-white'
+                    }`}
+                  >
+                    {count}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-2.5 pt-0.5">
+              <span className="text-[10px] font-mono-tabular text-slate-500">1</span>
+              <input
+                type="range"
+                min={1}
+                max={8}
+                step={1}
+                value={wordCount}
+                onChange={(e) =>
+                  onChangeStyleConfig({ wordsPerCaption: Number(e.target.value) })
+                }
+                aria-label="Words per caption slider"
+                className="flex-1 min-w-0 studio-range"
+              />
+              <span className="text-[10px] font-mono-tabular text-slate-500">8</span>
+            </div>
+          </div>
+
+          {/* 2. Lines per Caption (active when word count > 1) */}
+          <div
+            className={`rounded-xl border p-3 space-y-2.5 transition-colors ${
+              isMultiWord
+                ? 'border-[#1E2433] bg-[#0B0E14]/65'
+                : 'border-[#1E2433]/60 bg-[#0B0E14]/35 opacity-75'
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <span className="text-xs font-semibold text-white block">
+                  Lines per Caption
+                </span>
+                <span className="text-[11px] text-slate-400 block">
+                  {isMultiWord
+                    ? 'Stack words across 1, 2, or 3 lines'
+                    : 'Requires word count above 1'}
+                </span>
+              </div>
+              <span className="px-2 py-0.5 rounded-md bg-[#1E2433] border border-[#2C354B] text-[11px] font-mono-tabular font-semibold text-slate-200 shrink-0">
+                {effectiveLines} {effectiveLines === 1 ? 'line' : 'lines'}
+              </span>
+            </div>
+
+            {isMultiWord ? (
+              <div className="grid grid-cols-3 gap-2">
+                {([1, 2, 3] as const).map((lineOpt) => {
+                  const active = styleConfig.linesPerCaption === lineOpt;
+                  const disabledByWordCount = lineOpt > wordCount;
+                  return (
+                    <button
+                      key={lineOpt}
+                      type="button"
+                      disabled={disabledByWordCount}
+                      onClick={() =>
+                        onChangeStyleConfig({ linesPerCaption: lineOpt })
+                      }
+                      className={`py-2 px-2 rounded-lg border flex flex-col items-center gap-1.5 transition-colors disabled:opacity-40 disabled:pointer-events-none ${
+                        active
+                          ? 'bg-[#1E2433] border-[#6366F1] text-white'
+                          : 'bg-[#131722] border-[#1E2433] text-slate-400 hover:border-[#2E374D] hover:text-slate-200'
+                      }`}
+                    >
+                      <div className="flex flex-col items-center gap-0.5 h-4 justify-center">
+                        {Array.from({ length: lineOpt }).map((_, idx) => (
+                          <span
+                            key={idx}
+                            className={`h-0.5 rounded-sm ${
+                              active ? 'bg-[#FBBF24]' : 'bg-slate-500'
+                            } ${idx === lineOpt - 1 && lineOpt > 1 ? 'w-4' : 'w-6'}`}
+                          />
+                        ))}
+                      </div>
+                      <span className="text-[11px] font-medium">
+                        {lineOpt} {lineOpt === 1 ? 'Line' : 'Lines'}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="px-2.5 py-2 rounded-lg bg-[#131722] border border-[#1E2433] text-[11px] text-slate-400">
+                Single-word captions stay on 1 line. Increase word count to 2+ to adjust lines.
+              </div>
+            )}
+          </div>
+
+          {/* 3. Line Spacing & Text Transform */}
+          <div className="rounded-xl border border-[#1E2433] bg-[#0B0E14]/65 p-3 space-y-2.5">
+            <span className="text-xs font-semibold text-white block">
+              Line Spacing &amp; Casing
+            </span>
+
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  { label: 'Tight', value: 1.05 },
+                  { label: 'Normal', value: 1.18 },
+                  { label: 'Airy', value: 1.35 },
+                ] as const
+              ).map((opt) => {
+                const active = Math.abs(styleConfig.lineHeight - opt.value) < 0.04;
+                return (
+                  <button
+                    key={opt.label}
+                    type="button"
+                    onClick={() => onChangeStyleConfig({ lineHeight: opt.value })}
+                    className={`py-1.5 rounded-lg border text-[11px] font-medium transition-colors ${
+                      active
+                        ? 'bg-[#1E2433] border-[#6366F1] text-white'
+                        : 'bg-[#131722] border-[#1E2433] text-slate-400 hover:border-[#2E374D] hover:text-slate-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+              <button
+                type="button"
+                onClick={() => onChangeStyleConfig({ uppercase: true })}
+                className={`py-1.5 rounded-lg border text-[11px] font-semibold transition-colors ${
+                  styleConfig.uppercase
+                    ? 'bg-[#1E2433] border-[#6366F1] text-white'
+                    : 'bg-[#131722] border-[#1E2433] text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                UPPERCASE
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeStyleConfig({ uppercase: false })}
+                className={`py-1.5 rounded-lg border text-[11px] font-semibold transition-colors ${
+                  !styleConfig.uppercase
+                    ? 'bg-[#1E2433] border-[#6366F1] text-white'
+                    : 'bg-[#131722] border-[#1E2433] text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Natural Case
+              </button>
+            </div>
+          </div>
+
+          {/* 4. Caption Backdrop Box */}
+          <div className="rounded-xl border border-[#1E2433] bg-[#0B0E14]/65 p-3 space-y-2.5">
+            <span className="text-xs font-semibold text-white block">
+              Caption Backdrop
+            </span>
+            <div className="grid grid-cols-2 gap-1.5">
+              {(
+                [
+                  { id: 'none', label: 'None' },
+                  { id: 'dark', label: 'Dark Box' },
+                  { id: 'frost', label: 'Frosted' },
+                  { id: 'accent', label: 'Accent Card' },
+                ] as { id: CaptionBackdropStyle; label: string }[]
+              ).map((item) => {
+                const active = styleConfig.backdropStyle === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onChangeStyleConfig({ backdropStyle: item.id })}
+                    className={`py-1.5 px-2.5 rounded-lg border text-[11px] font-medium transition-colors flex items-center justify-between ${
+                      active
+                        ? 'bg-[#1E2433] border-[#6366F1] text-white'
+                        : 'bg-[#131722] border-[#1E2433] text-slate-400 hover:border-[#2E374D] hover:text-slate-200'
+                    }`}
+                  >
+                    <span>{item.label}</span>
+                    {active && <Check className="w-3 h-3 text-[#FBBF24]" />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  if (activeTab === 'presets') {
     return (
       <section className="w-[320px] shrink-0 bg-[#131722] border-r border-[#1E2433] flex flex-col min-h-0">
         <div className="px-4 py-3.5 border-b border-[#1E2433] flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-white">
-            {activeTab === 'presets' ? 'Style Presets' : 'Quick Caption Styles'}
-          </h2>
+          <h2 className="text-sm font-semibold text-white">Style Presets</h2>
           <Layers className="w-4 h-4 text-[#6366F1]" />
         </div>
         <div className="flex-1 overflow-y-auto studio-scroll p-3 space-y-2.5">
@@ -612,7 +942,6 @@ export const LeftWorkspacePanel: React.FC<LeftWorkspacePanelProps> = ({
               type="button"
               onClick={() => {
                 onClearSegments();
-                setAutoFeedback(null);
                 setUploadFeedback(null);
               }}
               className="text-[11px] font-medium text-slate-400 hover:text-rose-400 transition-colors"
@@ -686,24 +1015,62 @@ export const LeftWorkspacePanel: React.FC<LeftWorkspacePanelProps> = ({
 
               <button
                 type="button"
+                disabled={isTranscribing}
                 onClick={() => {
-                  const res = onAutoCaption(autoLanguage);
-                  setAutoFeedback(res);
+                  void onAutoCaption(autoLanguage);
                 }}
-                className="w-full py-2 px-3 rounded-lg bg-[#6366F1] hover:bg-[#5558E6] active:bg-[#4F46E5] text-xs font-semibold text-white flex items-center justify-center gap-1.5 transition-colors shadow-sm"
+                className="w-full py-2 px-3 rounded-lg bg-[#6366F1] hover:bg-[#5558E6] active:bg-[#4F46E5] disabled:opacity-60 disabled:pointer-events-none text-xs font-semibold text-white flex items-center justify-center gap-1.5 transition-colors shadow-sm"
               >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>Generate Captions</span>
+                {isTranscribing ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Transcribing...</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Generate Captions</span>
+                  </>
+                )}
               </button>
 
-              {autoFeedback && (
-                <p
-                  className={`text-[11px] leading-snug ${
-                    autoFeedback.ok ? 'text-emerald-400' : 'text-[#FBBF24]'
-                  }`}
-                >
-                  {autoFeedback.message}
+              {(isTranscribing || transcribeStatus) && (
+                <div className="space-y-1.5">
+                  {transcribeProgress !== null && isTranscribing && (
+                    <div className="w-full h-1.5 rounded-full bg-[#0B0E14] overflow-hidden border border-[#1E2433]">
+                      <div
+                        style={{ width: `${transcribeProgress}%` }}
+                        className="h-full bg-[#6366F1] transition-all duration-200"
+                      />
+                    </div>
+                  )}
+                  {transcribeStatus && (
+                    <p
+                      className={`text-[11px] leading-snug ${
+                        isTranscribing ? 'text-slate-300' : 'text-emerald-400'
+                      }`}
+                    >
+                      {transcribeStatus}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {transcribeError && (
+                <p className="text-[11px] leading-snug text-rose-400">
+                  {transcribeError}
                 </p>
+              )}
+
+              {srtDownloadUrl && !isTranscribing && (
+                <a
+                  href={srtDownloadUrl}
+                  download={srtFileName}
+                  className="w-full py-1.5 px-2.5 rounded-lg bg-[#0B0E14] border border-[#283044] hover:border-[#6366F1] text-[11px] font-medium text-slate-200 flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <Download className="w-3.5 h-3.5 text-[#FBBF24]" />
+                  <span>Download .SRT</span>
+                </a>
               )}
             </div>
           )}
