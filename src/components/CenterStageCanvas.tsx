@@ -200,13 +200,15 @@ export const CenterStageCanvas: React.FC<CenterStageCanvasProps> = ({
                 </div>
               )}
 
-              {/* Measured Contrast Scrim for Caption Legibility */}
-              <div className="absolute inset-x-0 bottom-0 h-44 bg-gradient-to-t from-black/85 via-black/45 to-transparent pointer-events-none" />
-
               {/* Live Styled Caption Overlay */}
               {activeSegment && (
                 <div
-                  className={`relative z-10 px-4 pb-8 flex flex-col ${alignmentClass}`}
+                  style={{
+                    left: `${50 + styleConfig.positionX * 0.88}%`,
+                    top: `${50 + styleConfig.positionY * 0.82}%`,
+                    transform: `translate(${-(50 + styleConfig.positionX)}%, ${-(50 + styleConfig.positionY)}%)`,
+                  }}
+                  className={`absolute z-10 w-fit max-w-[88%] px-2 flex flex-col pointer-events-none ${alignmentClass}`}
                 >
                   <div
                     style={{

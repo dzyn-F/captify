@@ -203,6 +203,8 @@ export const DEFAULT_STYLE_CONFIG: CaptionStyleConfig = {
   underline: false,
   alignment: 'center',
   letterSpacing: 0,
+  positionX: 0,
+  positionY: 35,
   fillColor: '#FFFFFF',
   outlineColor: '#090D16',
   outlineWidth: 6,

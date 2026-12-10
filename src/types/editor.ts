@@ -36,6 +36,8 @@ export interface CaptionStyleConfig {
   underline: boolean;
   alignment: CaptionAlignment;
   letterSpacing: number;
+  positionX: number;
+  positionY: number;
   fillColor: string;
   outlineColor: string;
   outlineWidth: number;

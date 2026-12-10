@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlignCenter,
   AlignLeft,
@@ -25,6 +25,8 @@ interface RightInspectorPanelProps {
   onResetStyle: () => void;
 }
 
+const clampPosition = (val: number) => Math.min(50, Math.max(-50, Math.round(val)));
+
 export const RightInspectorPanel: React.FC<RightInspectorPanelProps> = ({
   styleConfig,
   presets,
@@ -32,6 +34,16 @@ export const RightInspectorPanel: React.FC<RightInspectorPanelProps> = ({
   onChangeStyle,
   onResetStyle,
 }) => {
+  const [posXDraft, setPosXDraft] = useState(String(styleConfig.positionX));
+  const [posYDraft, setPosYDraft] = useState(String(styleConfig.positionY));
+
+  useEffect(() => {
+    setPosXDraft(String(styleConfig.positionX));
+  }, [styleConfig.positionX]);
+
+  useEffect(() => {
+    setPosYDraft(String(styleConfig.positionY));
+  }, [styleConfig.positionY]);
   return (
     <aside
       aria-label="Caption Styling"
@@ -218,9 +230,9 @@ export const RightInspectorPanel: React.FC<RightInspectorPanelProps> = ({
             >
               {(
                 [
-                  { id: 'left', icon: <AlignLeft className="w-3.5 h-3.5" /> },
-                  { id: 'center', icon: <AlignCenter className="w-3.5 h-3.5" /> },
-                  { id: 'right', icon: <AlignRight className="w-3.5 h-3.5" /> },
+                  { id: 'left', posX: -50, icon: <AlignLeft className="w-3.5 h-3.5" /> },
+                  { id: 'center', posX: 0, icon: <AlignCenter className="w-3.5 h-3.5" /> },
+                  { id: 'right', posX: 50, icon: <AlignRight className="w-3.5 h-3.5" /> },
                 ] as const
               ).map((item) => {
                 const active = styleConfig.alignment === item.id;
@@ -228,7 +240,12 @@ export const RightInspectorPanel: React.FC<RightInspectorPanelProps> = ({
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => onChangeStyle({ alignment: item.id })}
+                    onClick={() =>
+                      onChangeStyle({
+                        alignment: item.id,
+                        positionX: item.posX,
+                      })
+                    }
                     aria-label={`Align ${item.id}`}
                     className={`p-1 rounded transition-colors ${
                       active
@@ -259,6 +276,126 @@ export const RightInspectorPanel: React.FC<RightInspectorPanelProps> = ({
             >
               Spacing
             </button>
+          </div>
+
+          {/* Position Sub-Section */}
+          <div className="pt-2.5 mt-1 border-t border-[#1E2433]/80 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-medium text-slate-300">
+                Position
+              </span>
+              {(styleConfig.positionX !== 0 || styleConfig.positionY !== 35) && (
+                <button
+                  type="button"
+                  onClick={() => onChangeStyle({ positionX: 0, positionY: 35 })}
+                  className="text-[10px] font-medium text-slate-400 hover:text-[#6366F1] transition-colors"
+                >
+                  Reset pos
+                </button>
+              )}
+            </div>
+
+            {/* Position X */}
+            <div className="flex items-center gap-2.5">
+              <label
+                htmlFor="caption-pos-x-slider"
+                className="text-[11px] font-mono-tabular text-slate-400 w-3.5 shrink-0"
+              >
+                X
+              </label>
+              <input
+                id="caption-pos-x-slider"
+                type="range"
+                min={-50}
+                max={50}
+                step={1}
+                value={styleConfig.positionX}
+                onChange={(e) =>
+                  onChangeStyle({ positionX: clampPosition(Number(e.target.value)) })
+                }
+                aria-label="Caption horizontal position X slider"
+                className="flex-1 min-w-0 studio-range"
+              />
+              <input
+                type="number"
+                min={-50}
+                max={50}
+                step={1}
+                value={posXDraft}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  setPosXDraft(raw);
+                  if (raw === '' || raw === '-') return;
+                  const parsed = Number(raw);
+                  if (!Number.isNaN(parsed)) {
+                    onChangeStyle({ positionX: clampPosition(parsed) });
+                  }
+                }}
+                onBlur={() => {
+                  const parsed = Number(posXDraft);
+                  const next = Number.isNaN(parsed) || posXDraft.trim() === '' || posXDraft === '-'
+                    ? styleConfig.positionX
+                    : clampPosition(parsed);
+                  setPosXDraft(String(next));
+                  if (next !== styleConfig.positionX) {
+                    onChangeStyle({ positionX: next });
+                  }
+                }}
+                aria-label="Caption horizontal position X value"
+                className="w-14 shrink-0 bg-[#0B0E14] border border-[#1E2433] focus:border-[#6366F1] rounded-md px-1.5 py-1 text-center text-[11px] font-mono-tabular text-slate-100 outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+              />
+            </div>
+
+            {/* Position Y */}
+            <div className="flex items-center gap-2.5">
+              <label
+                htmlFor="caption-pos-y-slider"
+                className="text-[11px] font-mono-tabular text-slate-400 w-3.5 shrink-0"
+              >
+                Y
+              </label>
+              <input
+                id="caption-pos-y-slider"
+                type="range"
+                min={-50}
+                max={50}
+                step={1}
+                value={styleConfig.positionY}
+                onChange={(e) =>
+                  onChangeStyle({ positionY: clampPosition(Number(e.target.value)) })
+                }
+                aria-label="Caption vertical position Y slider"
+                className="flex-1 min-w-0 studio-range"
+              />
+              <input
+                type="number"
+                min={-50}
+                max={50}
+                step={1}
+                value={posYDraft}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  setPosYDraft(raw);
+                  if (raw === '' || raw === '-') return;
+                  const parsed = Number(raw);
+                  if (!Number.isNaN(parsed)) {
+                    onChangeStyle({ positionY: clampPosition(parsed) });
+                  }
+                }}
+                onBlur={() => {
+                  const parsed = Number(posYDraft);
+                  const next = Number.isNaN(parsed) || posYDraft.trim() === '' || posYDraft === '-'
+                    ? styleConfig.positionY
+                    : clampPosition(parsed);
+                  setPosYDraft(String(next));
+                  if (next !== styleConfig.positionY) {
+                    onChangeStyle({ positionY: next });
+                  }
+                }}
+                aria-label="Caption vertical position Y value"
+                className="w-14 shrink-0 bg-[#0B0E14] border border-[#1E2433] focus:border-[#6366F1] rounded-md px-1.5 py-1 text-center text-[11px] font-mono-tabular text-slate-100 outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+              />
+            </div>
           </div>
         </div>
 

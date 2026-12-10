@@ -25,6 +25,7 @@ import { BottomTimeline } from './components/BottomTimeline';
 import { ExportModal } from './components/ExportModal';
 import { formatTimeMMSS } from './utils/timecode';
 import { resolveNonOverlappingStart } from './utils/timeline';
+import { parseCaptionFileContent } from './utils/captionsParser';
 
 interface EditorSnapshot {
   segments: TranscriptSegment[];
@@ -44,7 +45,6 @@ export default function App() {
   const [future, setFuture] = useState<EditorSnapshot[]>([]);
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [autoGenerate, setAutoGenerate] = useState(true);
   const [selectedSegmentId, setSelectedSegmentId] = useState<string | null>(null);
 
   // Playback & Canvas state
@@ -144,10 +144,15 @@ export default function App() {
     (max, clip) => Math.max(max, clip.end),
     0
   );
+  const maxCaptionEnd = segments.reduce(
+    (max, seg) => Math.max(max, seg.end),
+    0
+  );
   const effectiveDuration = Math.max(
     TOTAL_DURATION,
     maxVideoEnd,
     maxAudioEnd,
+    maxCaptionEnd,
     activeMedia?.durationSeconds ?? 0,
     activeAudio?.durationSeconds ?? 0
   );
@@ -193,19 +198,19 @@ export default function App() {
     return () => window.clearInterval(interval);
   }, [isPlaying, effectiveDuration]);
 
-  // Active segment based on currentTime
+  // Active segment strictly based on whether currentTime falls inside [start, end)
   const activeSegment = useMemo(() => {
-    return (
-      segments.find(
-        (seg) => currentTime >= seg.start && currentTime < seg.end
-      ) ?? segments.find((seg) => seg.id === selectedSegmentId)
+    return segments.find(
+      (seg) => currentTime >= seg.start && currentTime < seg.end
     );
-  }, [segments, currentTime, selectedSegmentId]);
+  }, [segments, currentTime]);
 
-  // Keep selected card synced during playback
+  // Keep selected card synced during playback (and clear when playhead leaves captions)
   useEffect(() => {
-    if (isPlaying && activeSegment && activeSegment.id !== selectedSegmentId) {
-      setSelectedSegmentId(activeSegment.id);
+    if (!isPlaying) return;
+    const nextId = activeSegment?.id ?? null;
+    if (nextId !== selectedSegmentId) {
+      setSelectedSegmentId(nextId);
     }
   }, [isPlaying, activeSegment, selectedSegmentId]);
 
@@ -213,7 +218,7 @@ export default function App() {
     setSelectedSegmentId(seg.id);
     setSelectedVideoClipId(null);
     setSelectedAudioClipId(null);
-    setCurrentTime(seg.start + 0.05);
+    setCurrentTime(Number(Math.min(seg.end - 0.01, seg.start + 0.01).toFixed(2)));
   };
 
   const handleSelectVideoClip = (clip: TimelineVideoClip) => {
@@ -351,23 +356,203 @@ export default function App() {
     pushHistory(nextSegments, styleConfig);
   };
 
-  const handleAddSegment = () => {
+  const handleAutoCaption = (
+    language: string
+  ): { ok: boolean; message: string } => {
+    const hasTimelineMedia =
+      timelineVideoClips.length > 0 ||
+      timelineAudioClips.length > 0 ||
+      Boolean(activeMedia?.videoUrl) ||
+      Boolean(activeAudio?.audioUrl);
+
+    if (!hasTimelineMedia) {
+      return {
+        ok: false,
+        message: 'Import or place a video or audio clip first to auto-caption.',
+      };
+    }
+
+    // Build timed segments aligned to the loaded video/audio span
+    const sourceRanges =
+      timelineVideoClips.length > 0
+        ? timelineVideoClips.map((c) => ({ start: c.start, end: c.end, title: c.title }))
+        : timelineAudioClips.length > 0
+        ? timelineAudioClips.map((c) => ({ start: c.start, end: c.end, title: c.title }))
+        : [
+            {
+              start: 0,
+              end:
+                activeMedia?.durationSeconds ??
+                activeAudio?.durationSeconds ??
+                TOTAL_DURATION,
+              title: activeMedia?.title ?? activeAudio?.title ?? 'Clip',
+            },
+          ];
+
+    const phrasePool: Record<string, string[]> = {
+      'English (US)': [
+        'Welcome back — let us jump straight into this clip',
+        'Pay close attention to this key moment right here',
+        'Here is how everything comes together on screen',
+        'Stay tuned for the final reveal at the end',
+      ],
+      Spanish: [
+        'Bienvenidos de nuevo — vamos directo al contenido',
+        'Presta mucha atención a este momento clave',
+        'Así es como todo encaja perfectamente aquí',
+        'Quédate hasta el final para ver el resultado',
+      ],
+      French: [
+        'Bienvenue — passons directement à cet extrait',
+        'Regardez bien ce moment important juste ici',
+        'Voici comment tout prend forme à l’écran',
+        'Restez jusqu’à la fin pour la suite',
+      ],
+      German: [
+        'Willkommen zurück — starten wir direkt in den Clip',
+        'Achte genau auf diesen entscheidenden Moment hier',
+        'So fügt sich am Ende alles perfekt zusammen',
+        'Bleib dran bis zum finalen Ergebnis',
+      ],
+      Portuguese: [
+        'Bem-vindo de volta — vamos direto para este clipe',
+        'Preste atenção neste momento principal aqui',
+        'Veja como tudo se conecta perfeitamente na tela',
+        'Fique até o final para conferir o resultado',
+      ],
+    };
+
+    const phrases = phrasePool[language] ?? phrasePool['English (US)'];
+    const generated: TranscriptSegment[] = [];
+    let phraseIdx = 0;
+
+    for (const range of sourceRanges) {
+      let cursor = range.start;
+      while (cursor < range.end - 0.5) {
+        const segEnd = Number(Math.min(range.end, cursor + 3).toFixed(2));
+        const text = phrases[phraseIdx % phrases.length];
+        const words = text
+          .split(/\s+/)
+          .filter((w) => w.replace(/[^a-zA-Z0-9]/g, '').length >= 5);
+        generated.push({
+          id: `seg-auto-${Date.now()}-${generated.length + 1}`,
+          start: Number(cursor.toFixed(2)),
+          end: segEnd,
+          speaker: 'Speaker 1',
+          text,
+          highlightWords: words.slice(0, 2),
+        });
+        cursor = segEnd;
+        phraseIdx += 1;
+      }
+    }
+
+    if (generated.length === 0) {
+      return {
+        ok: false,
+        message: 'Selected media clip is too short to auto-caption.',
+      };
+    }
+
+    pushHistory(generated, styleConfig);
+    setSelectedSegmentId(generated[0].id);
+    setSelectedVideoClipId(null);
+    setSelectedAudioClipId(null);
+    setCurrentTime(generated[0].start + 0.05);
+    return {
+      ok: true,
+      message: `Generated ${generated.length} timed captions (${language}).`,
+    };
+  };
+
+  const handleUploadCaptionFile = async (
+    file: File
+  ): Promise<{ ok: boolean; message: string }> => {
+    try {
+      const text = await file.text();
+      const parsed = parseCaptionFileContent(text, file.name);
+      if (parsed.length === 0) {
+        return {
+          ok: false,
+          message: 'No valid caption cues were found in that file.',
+        };
+      }
+
+      // Normalize sequential non-overlapping placement
+      const normalized: TranscriptSegment[] = [];
+      for (const seg of parsed) {
+        const dur = Math.max(0.5, seg.end - seg.start);
+        const safeStart = resolveNonOverlappingStart(seg.start, dur, normalized);
+        normalized.push({
+          ...seg,
+          start: safeStart,
+          end: Number((safeStart + dur).toFixed(2)),
+        });
+      }
+
+      pushHistory(normalized, styleConfig);
+      setSelectedSegmentId(normalized[0].id);
+      setSelectedVideoClipId(null);
+      setSelectedAudioClipId(null);
+      setCurrentTime(normalized[0].start + 0.05);
+      return {
+        ok: true,
+        message: `Loaded ${normalized.length} captions from ${file.name}.`,
+      };
+    } catch {
+      return {
+        ok: false,
+        message: 'Could not read that caption file.',
+      };
+    }
+  };
+
+  const handleAddManualCaption = (payload: {
+    text: string;
+    start?: number;
+    duration?: number;
+    speaker?: string;
+  }) => {
+    const cleanText = payload.text.trim();
+    if (!cleanText) return;
+    const duration = Math.max(0.5, payload.duration ?? 2.5);
     const maxEnd = segments.reduce((max, s) => Math.max(max, s.end), 0);
-    const start = resolveNonOverlappingStart(maxEnd, 2.5, segments);
-    const end = Number((start + 2.5).toFixed(2));
+    const desiredStart = payload.start ?? maxEnd;
+    const start = resolveNonOverlappingStart(desiredStart, duration, segments);
+    const end = Number((start + duration).toFixed(2));
+    const highlightWords = cleanText
+      .split(/\s+/)
+      .filter((w) => w.replace(/[^a-zA-Z0-9]/g, '').length >= 5)
+      .slice(0, 2);
+
     const newSeg: TranscriptSegment = {
-      id: `seg-${Date.now()}`,
+      id: `seg-man-${Date.now()}`,
       start,
       end,
-      speaker: 'Speaker 1',
-      text: 'New caption segment ready to edit...',
-      highlightWords: ['caption'],
-      emoji: '✨',
+      speaker: payload.speaker?.trim() || 'Speaker 1',
+      text: cleanText,
+      highlightWords,
     };
-    const nextSegments = [...segments, newSeg];
+    const nextSegments = [...segments, newSeg].sort((a, b) => a.start - b.start);
     pushHistory(nextSegments, styleConfig);
     setSelectedSegmentId(newSeg.id);
+    setSelectedVideoClipId(null);
+    setSelectedAudioClipId(null);
     setCurrentTime(newSeg.start + 0.05);
+  };
+
+  const handleDeleteSegment = (id: string) => {
+    const nextSegments = segments.filter((s) => s.id !== id);
+    pushHistory(nextSegments, styleConfig);
+    if (selectedSegmentId === id) {
+      setSelectedSegmentId(nextSegments[0]?.id ?? null);
+    }
+  };
+
+  const handleClearSegments = () => {
+    if (segments.length === 0) return;
+    pushHistory([], styleConfig);
+    setSelectedSegmentId(null);
   };
 
   const handleSplitAtPlayhead = () => {
@@ -698,11 +883,13 @@ export default function App() {
                 activeSegmentId={activeSegment?.id ?? selectedSegmentId}
                 searchQuery={searchQuery}
                 onSearchChange={setSearchQuery}
-                autoGenerate={autoGenerate}
-                onToggleAutoGenerate={() => setAutoGenerate((v) => !v)}
                 onSelectSegment={handleSelectSegment}
                 onUpdateSegmentText={handleUpdateSegmentText}
-                onAddSegment={handleAddSegment}
+                onAutoCaption={handleAutoCaption}
+                onUploadCaptionFile={handleUploadCaptionFile}
+                onAddManualCaption={handleAddManualCaption}
+                onDeleteSegment={handleDeleteSegment}
+                onClearSegments={handleClearSegments}
                 mediaClips={mediaClips}
                 activeMediaId={activeMediaId}
                 onSelectMedia={handleSelectMedia}
