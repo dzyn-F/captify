@@ -877,6 +877,7 @@ export default function App() {
   const handleModeChange = (mode: TopMode) => {
     setActiveMode(mode);
     if (mode === 'export') {
+      setIsPlaying(false);
       setIsExportOpen(true);
     }
   };
@@ -1051,7 +1052,10 @@ export default function App() {
         statusLabel="Ready"
         activeMode={activeMode}
         onModeChange={handleModeChange}
-        onExportClick={() => setIsExportOpen(true)}
+        onExportClick={() => {
+          setIsPlaying(false);
+          setIsExportOpen(true);
+        }}
         canUndo={past.length > 0}
         canRedo={future.length > 0}
         onUndo={handleUndo}
@@ -1227,6 +1231,18 @@ export default function App() {
         }}
         projectName={projectName}
         aspectRatio={aspectRatio}
+        durationSeconds={
+          timelineVideoClips.length > 0
+            ? Math.max(maxVideoEnd, maxAudioEnd)
+            : activeMedia?.durationSeconds ?? effectiveDuration
+        }
+        segments={segments}
+        styleConfig={styleConfig}
+        activeMedia={activeMedia}
+        timelineVideoClips={timelineVideoClips}
+        mediaClips={mediaClips}
+        timelineAudioClips={timelineAudioClips}
+        activeAudio={activeAudio}
       />
     </div>
   );
