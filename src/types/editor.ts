@@ -1,0 +1,99 @@
+export type TopMode = 'editor' | 'review' | 'export';
+
+export type RailTab =
+  | 'media'
+  | 'transcripts'
+  | 'style'
+  | 'animations'
+  | 'presets'
+  | 'audio';
+
+export type CaptionAlignment = 'left' | 'center' | 'right';
+
+export type AspectRatioOption = '9:16' | '4:5' | '1:1';
+
+export type CaptionAnimationType =
+  | 'word-bounce'
+  | 'karaoke-sweep'
+  | 'pop-scale'
+  | 'fade-slide';
+
+export interface TranscriptSegment {
+  id: string;
+  start: number;
+  end: number;
+  speaker: string;
+  text: string;
+  highlightWords: string[];
+  emoji?: string;
+}
+
+export interface CaptionStyleConfig {
+  presetId: string;
+  fontFamily: string;
+  fontSize: number;
+  uppercase: boolean;
+  underline: boolean;
+  alignment: CaptionAlignment;
+  letterSpacing: number;
+  fillColor: string;
+  outlineColor: string;
+  outlineWidth: number;
+  shadowEnabled: boolean;
+  highlightColor: string;
+  animationType: CaptionAnimationType;
+  autoEmojis: boolean;
+  soundFx: boolean;
+}
+
+export interface CaptionPreset {
+  id: string;
+  name: string;
+  tagline: string;
+  previewBg: string;
+  previewAccent: string;
+  config: Partial<CaptionStyleConfig>;
+}
+
+export interface MediaAssetItem {
+  id: string;
+  title: string;
+  duration: string;
+  durationSeconds?: number;
+  resolution: string;
+  fileSizeLabel?: string;
+  videoUrl?: string;
+  sceneTheme: 'studio' | 'podcast' | 'desk';
+}
+
+export interface AudioTrackItem {
+  id: string;
+  title: string;
+  category: string;
+  bpm: number;
+  duration: string;
+  durationSeconds?: number;
+  fileSizeLabel?: string;
+  audioUrl?: string;
+  active?: boolean;
+}
+
+export interface TimelineVideoClip {
+  id: string;
+  mediaId: string;
+  title: string;
+  videoUrl: string;
+  start: number;
+  end: number;
+  sourceOffset?: number;
+}
+
+export interface TimelineAudioClip {
+  id: string;
+  audioId: string;
+  title: string;
+  audioUrl: string;
+  start: number;
+  end: number;
+  sourceOffset?: number;
+}

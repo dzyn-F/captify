@@ -1,0 +1,6 @@
+{
+  "name": "Captify Studio",
+  "description": "Short-form video captioning and multi-track timeline editor UI shell.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

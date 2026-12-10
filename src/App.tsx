@@ -1,0 +1,770 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  CAPTION_PRESETS,
+  DEFAULT_STYLE_CONFIG,
+  TOTAL_DURATION,
+} from './data/mockEditorData';
+import {
+  AspectRatioOption,
+  AudioTrackItem,
+  CaptionPreset,
+  CaptionStyleConfig,
+  MediaAssetItem,
+  RailTab,
+  TimelineAudioClip,
+  TimelineVideoClip,
+  TopMode,
+  TranscriptSegment,
+} from './types/editor';
+import { TopHeaderBar } from './components/TopHeaderBar';
+import { LeftNavRail } from './components/LeftNavRail';
+import { LeftWorkspacePanel } from './components/LeftWorkspacePanel';
+import { CenterStageCanvas } from './components/CenterStageCanvas';
+import { RightInspectorPanel } from './components/RightInspectorPanel';
+import { BottomTimeline } from './components/BottomTimeline';
+import { ExportModal } from './components/ExportModal';
+import { formatTimeMMSS } from './utils/timecode';
+
+interface EditorSnapshot {
+  segments: TranscriptSegment[];
+  styleConfig: CaptionStyleConfig;
+}
+
+export default function App() {
+  const [projectName, setProjectName] = useState('Untitled Project (9:16)');
+  const [activeMode, setActiveMode] = useState<TopMode>('editor');
+  const [activeRailTab, setActiveRailTab] = useState<RailTab>('transcripts');
+
+  const [segments, setSegments] = useState<TranscriptSegment[]>([]);
+  const [styleConfig, setStyleConfig] = useState<CaptionStyleConfig>(DEFAULT_STYLE_CONFIG);
+
+  // Undo / Redo stacks
+  const [past, setPast] = useState<EditorSnapshot[]>([]);
+  const [future, setFuture] = useState<EditorSnapshot[]>([]);
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [autoGenerate, setAutoGenerate] = useState(true);
+  const [selectedSegmentId, setSelectedSegmentId] = useState<string | null>(null);
+
+  // Playback & Canvas state
+  const [currentTime, setCurrentTime] = useState<number>(0);
+  const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const [volume, setVolume] = useState<number>(85);
+  const [isMuted, setIsMuted] = useState<boolean>(false);
+  const [aspectRatio, setAspectRatio] = useState<AspectRatioOption>('9:16');
+  const [zoomPercent, setZoomPercent] = useState<number>(100);
+  const [isExpandedPreview, setIsExpandedPreview] = useState<boolean>(false);
+
+  // Media & Audio library selection state
+  const [mediaClips, setMediaClips] = useState<MediaAssetItem[]>([]);
+  const [activeMediaId, setActiveMediaId] = useState<string>('');
+  const [timelineVideoClips, setTimelineVideoClips] = useState<TimelineVideoClip[]>([]);
+  const [selectedVideoClipId, setSelectedVideoClipId] = useState<string | null>(null);
+  const [audioTracks, setAudioTracks] = useState<AudioTrackItem[]>([]);
+  const [activeAudioId, setActiveAudioId] = useState<string>('');
+  const [timelineAudioClips, setTimelineAudioClips] = useState<TimelineAudioClip[]>([]);
+  const [selectedAudioClipId, setSelectedAudioClipId] = useState<string | null>(null);
+  const [isExportOpen, setIsExportOpen] = useState<boolean>(false);
+  const audioPlayerRef = useRef<HTMLAudioElement>(null);
+
+  const pushHistory = useCallback(
+    (nextSegments: TranscriptSegment[], nextStyle: CaptionStyleConfig) => {
+      setPast((prev) => [...prev.slice(-19), { segments, styleConfig }]);
+      setFuture([]);
+      setSegments(nextSegments);
+      setStyleConfig(nextStyle);
+    },
+    [segments, styleConfig]
+  );
+
+  const handleUndo = () => {
+    if (past.length === 0) return;
+    const previous = past[past.length - 1];
+    setFuture((prev) => [{ segments, styleConfig }, ...prev]);
+    setPast((prev) => prev.slice(0, -1));
+    setSegments(previous.segments);
+    setStyleConfig(previous.styleConfig);
+  };
+
+  const handleRedo = () => {
+    if (future.length === 0) return;
+    const next = future[0];
+    setPast((prev) => [...prev, { segments, styleConfig }]);
+    setFuture((prev) => prev.slice(1));
+    setSegments(next.segments);
+    setStyleConfig(next.styleConfig);
+  };
+
+  const activeMedia = useMemo(
+    () => mediaClips.find((c) => c.id === activeMediaId) ?? mediaClips[0],
+    [mediaClips, activeMediaId]
+  );
+
+  const activeTimelineVideo = useMemo(
+    () =>
+      timelineVideoClips.find(
+        (clip) => currentTime >= clip.start && currentTime < clip.end
+      ),
+    [timelineVideoClips, currentTime]
+  );
+
+  const activeAudio = useMemo(
+    () => audioTracks.find((a) => a.id === activeAudioId) ?? audioTracks[0],
+    [audioTracks, activeAudioId]
+  );
+
+  const activeTimelineAudio = useMemo(
+    () =>
+      timelineAudioClips.find(
+        (clip) => currentTime >= clip.start && currentTime < clip.end
+      ),
+    [timelineAudioClips, currentTime]
+  );
+
+  const playbackAudioUrl =
+    timelineAudioClips.length > 0
+      ? activeTimelineAudio?.audioUrl
+      : activeAudio?.audioUrl;
+
+  const targetAudioTime =
+    timelineAudioClips.length > 0 && activeTimelineAudio
+      ? Math.max(
+          0,
+          (activeTimelineAudio.sourceOffset ?? 0) +
+            (currentTime - activeTimelineAudio.start)
+        )
+      : currentTime;
+
+  const maxVideoEnd = timelineVideoClips.reduce(
+    (max, clip) => Math.max(max, clip.end),
+    0
+  );
+  const maxAudioEnd = timelineAudioClips.reduce(
+    (max, clip) => Math.max(max, clip.end),
+    0
+  );
+  const effectiveDuration = Math.max(
+    TOTAL_DURATION,
+    maxVideoEnd,
+    maxAudioEnd,
+    activeMedia?.durationSeconds ?? 0,
+    activeAudio?.durationSeconds ?? 0
+  );
+
+  // Sync imported audio playback with transport
+  useEffect(() => {
+    const audioEl = audioPlayerRef.current;
+    if (!audioEl || !playbackAudioUrl) return;
+    audioEl.volume = Math.min(1, Math.max(0, volume / 100));
+    audioEl.muted = isMuted;
+  }, [volume, isMuted, playbackAudioUrl]);
+
+  useEffect(() => {
+    const audioEl = audioPlayerRef.current;
+    if (!audioEl || !playbackAudioUrl) return;
+    if (isPlaying) {
+      audioEl.play().catch(() => {});
+    } else {
+      audioEl.pause();
+    }
+  }, [isPlaying, playbackAudioUrl]);
+
+  useEffect(() => {
+    const audioEl = audioPlayerRef.current;
+    if (!audioEl || !playbackAudioUrl) return;
+    if (Math.abs(audioEl.currentTime - targetAudioTime) > 0.25) {
+      audioEl.currentTime = targetAudioTime;
+    }
+  }, [targetAudioTime, playbackAudioUrl]);
+
+  // Smooth playback loop
+  useEffect(() => {
+    if (!isPlaying) return;
+    const interval = window.setInterval(() => {
+      setCurrentTime((prev) => {
+        const next = prev + 0.05;
+        if (next >= effectiveDuration) {
+          return 0;
+        }
+        return Number(next.toFixed(2));
+      });
+    }, 50);
+    return () => window.clearInterval(interval);
+  }, [isPlaying, effectiveDuration]);
+
+  // Active segment based on currentTime
+  const activeSegment = useMemo(() => {
+    return (
+      segments.find(
+        (seg) => currentTime >= seg.start && currentTime < seg.end
+      ) ?? segments.find((seg) => seg.id === selectedSegmentId)
+    );
+  }, [segments, currentTime, selectedSegmentId]);
+
+  // Keep selected card synced during playback
+  useEffect(() => {
+    if (isPlaying && activeSegment && activeSegment.id !== selectedSegmentId) {
+      setSelectedSegmentId(activeSegment.id);
+    }
+  }, [isPlaying, activeSegment, selectedSegmentId]);
+
+  const handleSelectSegment = (seg: TranscriptSegment) => {
+    setSelectedSegmentId(seg.id);
+    setSelectedVideoClipId(null);
+    setSelectedAudioClipId(null);
+    setCurrentTime(seg.start + 0.05);
+  };
+
+  const handleSelectVideoClip = (clip: TimelineVideoClip) => {
+    setSelectedVideoClipId(clip.id);
+    setSelectedAudioClipId(null);
+    setSelectedSegmentId(null);
+    setActiveMediaId(clip.mediaId);
+    setProjectName(`${clip.title} (${aspectRatio})`);
+    setCurrentTime(clip.start + 0.01);
+    setIsPlaying(false);
+  };
+
+  const handleDropMediaToTimeline = (mediaId: string, dropTime: number) => {
+    const media = mediaClips.find((m) => m.id === mediaId);
+    if (!media || !media.videoUrl) return;
+    const duration = media.durationSeconds ?? 8;
+    const start = Number(Math.max(0, dropTime).toFixed(2));
+    const end = Number((start + duration).toFixed(2));
+    const newClip: TimelineVideoClip = {
+      id: `tl-vid-${Date.now()}`,
+      mediaId: media.id,
+      title: media.title,
+      videoUrl: media.videoUrl,
+      start,
+      end,
+    };
+    setTimelineVideoClips((prev) => [...prev, newClip]);
+    setSelectedVideoClipId(newClip.id);
+    setSelectedAudioClipId(null);
+    setSelectedSegmentId(null);
+    setActiveMediaId(media.id);
+    setProjectName(`${media.title} (${aspectRatio})`);
+    setCurrentTime(start);
+    setIsPlaying(false);
+  };
+
+  const handleSelectAudioClip = (clip: TimelineAudioClip) => {
+    setSelectedAudioClipId(clip.id);
+    setSelectedVideoClipId(null);
+    setSelectedSegmentId(null);
+    setActiveAudioId(clip.audioId);
+    setCurrentTime(clip.start + 0.01);
+    setIsPlaying(false);
+  };
+
+  const handleDropAudioToTimeline = (audioId: string, dropTime: number) => {
+    const track = audioTracks.find((a) => a.id === audioId);
+    if (!track || !track.audioUrl) return;
+    const duration = track.durationSeconds ?? 8;
+    const start = Number(Math.max(0, dropTime).toFixed(2));
+    const end = Number((start + duration).toFixed(2));
+    const newClip: TimelineAudioClip = {
+      id: `tl-aud-${Date.now()}`,
+      audioId: track.id,
+      title: track.title,
+      audioUrl: track.audioUrl,
+      start,
+      end,
+    };
+    setTimelineAudioClips((prev) => [...prev, newClip]);
+    setSelectedAudioClipId(newClip.id);
+    setSelectedVideoClipId(null);
+    setSelectedSegmentId(null);
+    setActiveAudioId(track.id);
+    setCurrentTime(start);
+    setIsPlaying(false);
+  };
+
+  const handleUpdateSegmentText = (id: string, newText: string) => {
+    const nextSegments = segments.map((seg) =>
+      seg.id === id ? { ...seg, text: newText } : seg
+    );
+    pushHistory(nextSegments, styleConfig);
+  };
+
+  const handleAddSegment = () => {
+    const lastSeg = segments[segments.length - 1];
+    const start = lastSeg ? Math.min(TOTAL_DURATION - 2, lastSeg.end) : 0;
+    const end = Math.min(TOTAL_DURATION, start + 2.5);
+    const newSeg: TranscriptSegment = {
+      id: `seg-${Date.now()}`,
+      start,
+      end,
+      speaker: 'Speaker 1',
+      text: 'New caption segment ready to edit...',
+      highlightWords: ['caption'],
+      emoji: '✨',
+    };
+    const nextSegments = [...segments, newSeg];
+    pushHistory(nextSegments, styleConfig);
+    setSelectedSegmentId(newSeg.id);
+    setCurrentTime(newSeg.start + 0.05);
+  };
+
+  const handleSplitAtPlayhead = () => {
+    if (selectedVideoClipId) {
+      const targetClip = timelineVideoClips.find(
+        (c) =>
+          c.id === selectedVideoClipId &&
+          currentTime > c.start + 0.35 &&
+          currentTime < c.end - 0.35
+      );
+      if (targetClip) {
+        const splitTime = Number(currentTime.toFixed(2));
+        const firstHalf: TimelineVideoClip = {
+          ...targetClip,
+          end: splitTime,
+        };
+        const secondHalf: TimelineVideoClip = {
+          ...targetClip,
+          id: `${targetClip.id}-split-${Date.now()}`,
+          start: splitTime,
+          sourceOffset: Number(
+            ((targetClip.sourceOffset ?? 0) + (splitTime - targetClip.start)).toFixed(2)
+          ),
+        };
+        setTimelineVideoClips((prev) =>
+          prev.flatMap((c) => (c.id === targetClip.id ? [firstHalf, secondHalf] : [c]))
+        );
+        setSelectedVideoClipId(secondHalf.id);
+        return;
+      }
+    }
+
+    if (selectedAudioClipId) {
+      const targetAudio = timelineAudioClips.find(
+        (c) =>
+          c.id === selectedAudioClipId &&
+          currentTime > c.start + 0.35 &&
+          currentTime < c.end - 0.35
+      );
+      if (targetAudio) {
+        const splitTime = Number(currentTime.toFixed(2));
+        const firstHalf: TimelineAudioClip = {
+          ...targetAudio,
+          end: splitTime,
+        };
+        const secondHalf: TimelineAudioClip = {
+          ...targetAudio,
+          id: `${targetAudio.id}-split-${Date.now()}`,
+          start: splitTime,
+          sourceOffset: Number(
+            ((targetAudio.sourceOffset ?? 0) + (splitTime - targetAudio.start)).toFixed(2)
+          ),
+        };
+        setTimelineAudioClips((prev) =>
+          prev.flatMap((c) => (c.id === targetAudio.id ? [firstHalf, secondHalf] : [c]))
+        );
+        setSelectedAudioClipId(secondHalf.id);
+        return;
+      }
+    }
+
+    const target = segments.find(
+      (seg) => currentTime > seg.start + 0.35 && currentTime < seg.end - 0.35
+    );
+    if (!target) return;
+
+    const words = target.text.split(' ');
+    const splitWordIdx = Math.max(1, Math.floor(words.length / 2));
+    const firstText = words.slice(0, splitWordIdx).join(' ');
+    const secondText = words.slice(splitWordIdx).join(' ') || target.text;
+
+    const firstHalf: TranscriptSegment = {
+      ...target,
+      end: Number(currentTime.toFixed(2)),
+      text: firstText,
+    };
+    const secondHalf: TranscriptSegment = {
+      ...target,
+      id: `${target.id}-split-${Date.now()}`,
+      start: Number(currentTime.toFixed(2)),
+      text: secondText,
+    };
+
+    const nextSegments = segments.flatMap((seg) =>
+      seg.id === target.id ? [firstHalf, secondHalf] : [seg]
+    );
+    pushHistory(nextSegments, styleConfig);
+    setSelectedSegmentId(secondHalf.id);
+  };
+
+  const handleDeleteSelected = () => {
+    if (selectedVideoClipId) {
+      setTimelineVideoClips((prev) =>
+        prev.filter((c) => c.id !== selectedVideoClipId)
+      );
+      setSelectedVideoClipId(null);
+      return;
+    }
+    if (selectedAudioClipId) {
+      setTimelineAudioClips((prev) =>
+        prev.filter((c) => c.id !== selectedAudioClipId)
+      );
+      setSelectedAudioClipId(null);
+      return;
+    }
+    if (!selectedSegmentId) return;
+    const nextSegments = segments.filter((s) => s.id !== selectedSegmentId);
+    pushHistory(nextSegments, styleConfig);
+    setSelectedSegmentId(nextSegments[0]?.id ?? null);
+  };
+
+  const handleChangeStyle = (patch: Partial<CaptionStyleConfig>) => {
+    const nextStyle = { ...styleConfig, ...patch };
+    pushHistory(segments, nextStyle);
+  };
+
+  const handleApplyPreset = (preset: CaptionPreset) => {
+    const nextStyle: CaptionStyleConfig = {
+      ...styleConfig,
+      ...preset.config,
+      presetId: preset.id,
+    };
+    pushHistory(segments, nextStyle);
+  };
+
+  const handleResetStyle = () => {
+    pushHistory(segments, DEFAULT_STYLE_CONFIG);
+  };
+
+  const handleModeChange = (mode: TopMode) => {
+    setActiveMode(mode);
+    if (mode === 'export') {
+      setIsExportOpen(true);
+    }
+  };
+
+  const handleSelectMedia = (clip: MediaAssetItem) => {
+    setActiveMediaId(clip.id);
+    setProjectName(`${clip.title} (${aspectRatio})`);
+    setCurrentTime(0);
+    setIsPlaying(false);
+  };
+
+  const handleImportMediaFiles = (files: File[]) => {
+    const videoFiles = files.filter((file) =>
+      file.type.startsWith('video/') ||
+      file.type === '' ||
+      /\.(mp4|mov|webm|mkv|m4v|avi|wmv|flv|mpeg|mpg|3gp|ogv)$/i.test(file.name)
+    );
+    if (videoFiles.length === 0) return;
+
+    videoFiles.forEach((file, idx) => {
+      const objectUrl = URL.createObjectURL(file);
+      const id = `import-${Date.now()}-${idx}`;
+      const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
+      const newClip: MediaAssetItem = {
+        id,
+        title: file.name,
+        duration: '00:24',
+        resolution: 'Video',
+        fileSizeLabel: `${sizeMb} MB`,
+        videoUrl: objectUrl,
+        sceneTheme: 'studio',
+      };
+
+      setMediaClips((prev) => [newClip, ...prev]);
+
+      if (idx === 0) {
+        setActiveMediaId(id);
+        setProjectName(`${file.name} (${aspectRatio})`);
+        setCurrentTime(0);
+        setIsPlaying(false);
+      }
+
+      // Probe video metadata for duration & resolution
+      const probe = document.createElement('video');
+      probe.preload = 'metadata';
+      probe.src = objectUrl;
+      probe.onloadedmetadata = () => {
+        const dur = Number.isFinite(probe.duration) && probe.duration > 0
+          ? probe.duration
+          : TOTAL_DURATION;
+        const w = probe.videoWidth;
+        const h = probe.videoHeight;
+        setMediaClips((prev) =>
+          prev.map((item) =>
+            item.id === id
+              ? {
+                  ...item,
+                  duration: formatTimeMMSS(dur),
+                  durationSeconds: Math.max(4, Math.round(dur)),
+                  resolution: w && h ? `${w}×${h}` : item.resolution,
+                }
+              : item
+          )
+        );
+        probe.removeAttribute('src');
+        probe.load();
+      };
+      probe.onerror = () => {
+        probe.removeAttribute('src');
+      };
+    });
+  };
+
+  const handleRemoveMedia = (id: string) => {
+    const target = mediaClips.find((c) => c.id === id);
+    if (target?.videoUrl) {
+      URL.revokeObjectURL(target.videoUrl);
+    }
+    setTimelineVideoClips((prev) => prev.filter((c) => c.mediaId !== id));
+    setMediaClips((prev) => {
+      const next = prev.filter((c) => c.id !== id);
+      if (activeMediaId === id) {
+        if (next[0]) {
+          setActiveMediaId(next[0].id);
+          setProjectName(`${next[0].title} (${aspectRatio})`);
+        } else {
+          setActiveMediaId('');
+          setProjectName(`Untitled Project (${aspectRatio})`);
+        }
+        setCurrentTime(0);
+        setIsPlaying(false);
+      }
+      return next;
+    });
+  };
+
+  const handleImportAudioFiles = (files: File[]) => {
+    const audioFiles = files.filter((file) =>
+      file.type.startsWith('audio/') ||
+      /\.(mp3|wav|m4a|aac|ogg|flac|wma)$/i.test(file.name)
+    );
+    if (audioFiles.length === 0) return;
+
+    audioFiles.forEach((file, idx) => {
+      const objectUrl = URL.createObjectURL(file);
+      const id = `audio-import-${Date.now()}-${idx}`;
+      const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
+      const newTrack: AudioTrackItem = {
+        id,
+        title: file.name,
+        category: 'Imported Audio',
+        bpm: 0,
+        duration: '00:24',
+        fileSizeLabel: `${sizeMb} MB`,
+        audioUrl: objectUrl,
+      };
+
+      setAudioTracks((prev) => [newTrack, ...prev]);
+
+      if (idx === 0) {
+        setActiveAudioId(id);
+      }
+
+      const probe = new Audio(objectUrl);
+      probe.preload = 'metadata';
+      probe.onloadedmetadata = () => {
+        const dur = Number.isFinite(probe.duration) && probe.duration > 0
+          ? probe.duration
+          : TOTAL_DURATION;
+        setAudioTracks((prev) =>
+          prev.map((item) =>
+            item.id === id
+              ? {
+                  ...item,
+                  duration: formatTimeMMSS(dur),
+                  durationSeconds: Math.max(4, Math.round(dur)),
+                }
+              : item
+          )
+        );
+      };
+    });
+  };
+
+  const handleRemoveAudio = (id: string) => {
+    const target = audioTracks.find((a) => a.id === id);
+    if (target?.audioUrl) {
+      URL.revokeObjectURL(target.audioUrl);
+    }
+    setTimelineAudioClips((prev) => prev.filter((c) => c.audioId !== id));
+    setSelectedAudioClipId((prev) => {
+      const targetClip = timelineAudioClips.find((c) => c.id === prev);
+      return targetClip?.audioId === id ? null : prev;
+    });
+    setAudioTracks((prev) => {
+      const next = prev.filter((a) => a.id !== id);
+      if (activeAudioId === id) {
+        setActiveAudioId(next[0]?.id ?? '');
+      }
+      return next;
+    });
+  };
+
+  return (
+    <div className="h-screen w-screen overflow-hidden flex flex-col bg-[#0B0E14] text-slate-100">
+      {/* 1. Top Header Bar */}
+      <TopHeaderBar
+        projectName={projectName}
+        onProjectNameChange={setProjectName}
+        statusLabel="Ready"
+        activeMode={activeMode}
+        onModeChange={handleModeChange}
+        onExportClick={() => setIsExportOpen(true)}
+        canUndo={past.length > 0}
+        canRedo={future.length > 0}
+        onUndo={handleUndo}
+        onRedo={handleRedo}
+      />
+
+      {/* Main Studio Body */}
+      <div className="flex-1 min-h-0 flex overflow-hidden">
+        {/* 2. Left Vertical Navigation Rail */}
+        <LeftNavRail
+          activeTab={activeRailTab}
+          onSelectTab={setActiveRailTab}
+        />
+
+        {/* Center Workspace + Bottom Multi-Track Timeline */}
+        <div className="flex-1 min-w-0 flex flex-col min-h-0 overflow-hidden">
+          <div className="flex-1 min-h-0 flex overflow-hidden">
+            {/* 3. Left Workspace Panel (320px wide) */}
+            {!isExpandedPreview && (
+              <LeftWorkspacePanel
+                activeTab={activeRailTab}
+                segments={segments}
+                activeSegmentId={activeSegment?.id ?? selectedSegmentId}
+                searchQuery={searchQuery}
+                onSearchChange={setSearchQuery}
+                autoGenerate={autoGenerate}
+                onToggleAutoGenerate={() => setAutoGenerate((v) => !v)}
+                onSelectSegment={handleSelectSegment}
+                onUpdateSegmentText={handleUpdateSegmentText}
+                onAddSegment={handleAddSegment}
+                mediaClips={mediaClips}
+                activeMediaId={activeMediaId}
+                onSelectMedia={handleSelectMedia}
+                onImportMediaFiles={handleImportMediaFiles}
+                onRemoveMedia={handleRemoveMedia}
+                styleConfig={styleConfig}
+                onChangeStyleConfig={handleChangeStyle}
+                presets={CAPTION_PRESETS}
+                onApplyPreset={handleApplyPreset}
+                audioTracks={audioTracks}
+                activeAudioId={activeAudioId}
+                onSelectAudio={setActiveAudioId}
+                onImportAudioFiles={handleImportAudioFiles}
+                onRemoveAudio={handleRemoveAudio}
+              />
+            )}
+
+            {/* 4. Center Stage Canvas */}
+            <CenterStageCanvas
+              currentTime={currentTime}
+              totalDuration={effectiveDuration}
+              isPlaying={isPlaying}
+              onTogglePlay={() => setIsPlaying((p) => !p)}
+              onSeek={(t) => setCurrentTime(t)}
+              volume={volume}
+              isMuted={isMuted}
+              onVolumeChange={(v) => {
+                setVolume(v);
+                if (v > 0 && isMuted) setIsMuted(false);
+              }}
+              onToggleMute={() => setIsMuted((m) => !m)}
+              aspectRatio={aspectRatio}
+              onAspectRatioChange={setAspectRatio}
+              zoomPercent={zoomPercent}
+              onZoomChange={setZoomPercent}
+              activeSegment={activeSegment}
+              styleConfig={styleConfig}
+              videoUrl={
+                timelineVideoClips.length > 0
+                  ? activeTimelineVideo?.videoUrl
+                  : activeMedia?.videoUrl
+              }
+              videoTimeOffset={
+                timelineVideoClips.length > 0 && activeTimelineVideo
+                  ? Math.max(
+                      0,
+                      (activeTimelineVideo.sourceOffset ?? 0) +
+                        (currentTime - activeTimelineVideo.start)
+                    )
+                  : undefined
+              }
+              onOpenMediaTab={() => setActiveRailTab('media')}
+              activeMode={activeMode}
+              isExpandedPreview={isExpandedPreview}
+              onToggleExpandedPreview={() => setIsExpandedPreview((e) => !e)}
+            />
+          </div>
+
+          {/* 6. Bottom Multi-Track Timeline (240px height) */}
+          {!isExpandedPreview && (
+            <BottomTimeline
+              segments={segments}
+              selectedSegmentId={activeSegment?.id ?? selectedSegmentId}
+              onSelectSegment={handleSelectSegment}
+              videoClips={timelineVideoClips}
+              selectedVideoClipId={selectedVideoClipId}
+              onSelectVideoClip={handleSelectVideoClip}
+              onDropMediaToTimeline={handleDropMediaToTimeline}
+              audioClips={timelineAudioClips}
+              selectedAudioClipId={selectedAudioClipId}
+              onSelectAudioClip={handleSelectAudioClip}
+              onDropAudioToTimeline={handleDropAudioToTimeline}
+              currentTime={currentTime}
+              totalDuration={effectiveDuration}
+              onSeek={(t) => setCurrentTime(t)}
+              onSplitAtPlayhead={handleSplitAtPlayhead}
+              onDeleteSelected={handleDeleteSelected}
+              isPlaying={isPlaying}
+            />
+          )}
+        </div>
+
+        {/* 5. Right Inspector Panel (320px wide) */}
+        {!isExpandedPreview && (
+          <RightInspectorPanel
+            styleConfig={styleConfig}
+            presets={CAPTION_PRESETS}
+            onApplyPreset={handleApplyPreset}
+            onChangeStyle={handleChangeStyle}
+            onResetStyle={handleResetStyle}
+          />
+        )}
+      </div>
+
+      {/* Hidden audio element for imported track playback */}
+      {playbackAudioUrl && (
+        <audio
+          key={playbackAudioUrl}
+          ref={audioPlayerRef}
+          src={playbackAudioUrl}
+          loop={timelineAudioClips.length === 0}
+          onLoadedData={(e) => {
+            const audioEl = e.currentTarget;
+            audioEl.volume = Math.min(1, Math.max(0, volume / 100));
+            audioEl.muted = isMuted;
+            if (targetAudioTime > 0) {
+              audioEl.currentTime = targetAudioTime;
+            }
+            if (isPlaying) {
+              audioEl.play().catch(() => {});
+            }
+          }}
+        />
+      )}
+
+      {/* Export Dialog */}
+      <ExportModal
+        isOpen={isExportOpen}
+        onClose={() => {
+          setIsExportOpen(false);
+          if (activeMode === 'export') setActiveMode('editor');
+        }}
+        projectName={projectName}
+        aspectRatio={aspectRatio}
+      />
+    </div>
+  );
+}
