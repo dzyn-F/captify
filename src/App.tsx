@@ -24,6 +24,7 @@ import { RightInspectorPanel } from './components/RightInspectorPanel';
 import { BottomTimeline } from './components/BottomTimeline';
 import { ExportModal } from './components/ExportModal';
 import { formatTimeMMSS } from './utils/timecode';
+import { resolveNonOverlappingStart } from './utils/timeline';
 
 interface EditorSnapshot {
   segments: TranscriptSegment[];
@@ -229,7 +230,7 @@ export default function App() {
     const media = mediaClips.find((m) => m.id === mediaId);
     if (!media || !media.videoUrl) return;
     const duration = media.durationSeconds ?? 8;
-    const start = Number(Math.max(0, dropTime).toFixed(2));
+    const start = resolveNonOverlappingStart(dropTime, duration, timelineVideoClips);
     const end = Number((start + duration).toFixed(2));
     const newClip: TimelineVideoClip = {
       id: `tl-vid-${Date.now()}`,
@@ -262,7 +263,7 @@ export default function App() {
     const track = audioTracks.find((a) => a.id === audioId);
     if (!track || !track.audioUrl) return;
     const duration = track.durationSeconds ?? 8;
-    const start = Number(Math.max(0, dropTime).toFixed(2));
+    const start = resolveNonOverlappingStart(dropTime, duration, timelineAudioClips);
     const end = Number((start + duration).toFixed(2));
     const newClip: TimelineAudioClip = {
       id: `tl-aud-${Date.now()}`,
@@ -281,6 +282,68 @@ export default function App() {
     setIsPlaying(false);
   };
 
+  const handleMoveSegment = (id: string, newStart: number) => {
+    const targetSeg = segments.find((seg) => seg.id === id);
+    if (!targetSeg) return;
+    const dur = Math.max(0.25, targetSeg.end - targetSeg.start);
+    const start = resolveNonOverlappingStart(newStart, dur, segments, id);
+    const nextSegments = segments.map((seg) =>
+      seg.id === id
+        ? {
+            ...seg,
+            start,
+            end: Number((start + dur).toFixed(2)),
+          }
+        : seg
+    );
+    pushHistory(nextSegments, styleConfig);
+    setSelectedSegmentId(id);
+    setSelectedVideoClipId(null);
+    setSelectedAudioClipId(null);
+  };
+
+  const handleMoveVideoClip = (id: string, newStart: number) => {
+    setTimelineVideoClips((prev) => {
+      const targetClip = prev.find((c) => c.id === id);
+      if (!targetClip) return prev;
+      const dur = Math.max(0.25, targetClip.end - targetClip.start);
+      const start = resolveNonOverlappingStart(newStart, dur, prev, id);
+      return prev.map((clip) =>
+        clip.id === id
+          ? {
+              ...clip,
+              start,
+              end: Number((start + dur).toFixed(2)),
+            }
+          : clip
+      );
+    });
+    setSelectedVideoClipId(id);
+    setSelectedAudioClipId(null);
+    setSelectedSegmentId(null);
+  };
+
+  const handleMoveAudioClip = (id: string, newStart: number) => {
+    setTimelineAudioClips((prev) => {
+      const targetClip = prev.find((c) => c.id === id);
+      if (!targetClip) return prev;
+      const dur = Math.max(0.25, targetClip.end - targetClip.start);
+      const start = resolveNonOverlappingStart(newStart, dur, prev, id);
+      return prev.map((clip) =>
+        clip.id === id
+          ? {
+              ...clip,
+              start,
+              end: Number((start + dur).toFixed(2)),
+            }
+          : clip
+      );
+    });
+    setSelectedAudioClipId(id);
+    setSelectedVideoClipId(null);
+    setSelectedSegmentId(null);
+  };
+
   const handleUpdateSegmentText = (id: string, newText: string) => {
     const nextSegments = segments.map((seg) =>
       seg.id === id ? { ...seg, text: newText } : seg
@@ -289,9 +352,9 @@ export default function App() {
   };
 
   const handleAddSegment = () => {
-    const lastSeg = segments[segments.length - 1];
-    const start = lastSeg ? Math.min(TOTAL_DURATION - 2, lastSeg.end) : 0;
-    const end = Math.min(TOTAL_DURATION, start + 2.5);
+    const maxEnd = segments.reduce((max, s) => Math.max(max, s.end), 0);
+    const start = resolveNonOverlappingStart(maxEnd, 2.5, segments);
+    const end = Number((start + 2.5).toFixed(2));
     const newSeg: TranscriptSegment = {
       id: `seg-${Date.now()}`,
       start,
@@ -704,14 +767,17 @@ export default function App() {
               segments={segments}
               selectedSegmentId={activeSegment?.id ?? selectedSegmentId}
               onSelectSegment={handleSelectSegment}
+              onMoveSegment={handleMoveSegment}
               videoClips={timelineVideoClips}
               selectedVideoClipId={selectedVideoClipId}
               onSelectVideoClip={handleSelectVideoClip}
               onDropMediaToTimeline={handleDropMediaToTimeline}
+              onMoveVideoClip={handleMoveVideoClip}
               audioClips={timelineAudioClips}
               selectedAudioClipId={selectedAudioClipId}
               onSelectAudioClip={handleSelectAudioClip}
               onDropAudioToTimeline={handleDropAudioToTimeline}
+              onMoveAudioClip={handleMoveAudioClip}
               currentTime={currentTime}
               totalDuration={effectiveDuration}
               onSeek={(t) => setCurrentTime(t)}

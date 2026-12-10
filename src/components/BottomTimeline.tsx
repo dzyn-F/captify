@@ -20,19 +20,23 @@ import {
   TranscriptSegment,
 } from '../types/editor';
 import { formatTimeMMSS, formatTimecode } from '../utils/timecode';
+import { resolveNonOverlappingStart } from '../utils/timeline';
 
 interface BottomTimelineProps {
   segments: TranscriptSegment[];
   selectedSegmentId: string | null;
   onSelectSegment: (segment: TranscriptSegment) => void;
+  onMoveSegment: (id: string, newStart: number) => void;
   videoClips: TimelineVideoClip[];
   selectedVideoClipId: string | null;
   onSelectVideoClip: (clip: TimelineVideoClip) => void;
   onDropMediaToTimeline: (mediaId: string, dropTime: number) => void;
+  onMoveVideoClip: (id: string, newStart: number) => void;
   audioClips: TimelineAudioClip[];
   selectedAudioClipId: string | null;
   onSelectAudioClip: (clip: TimelineAudioClip) => void;
   onDropAudioToTimeline: (audioId: string, dropTime: number) => void;
+  onMoveAudioClip: (id: string, newStart: number) => void;
   currentTime: number;
   totalDuration: number;
   onSeek: (time: number) => void;
@@ -47,18 +51,28 @@ const WAVEFORM_BARS = [
   46, 56, 82, 36, 65, 91, 48, 40, 75, 62, 87, 50, 33, 79, 64, 44, 86, 55,
 ];
 
+interface DragPreviewState {
+  kind: 'caption' | 'video' | 'audio';
+  id: string;
+  start: number;
+  end: number;
+}
+
 export const BottomTimeline: React.FC<BottomTimelineProps> = ({
   segments,
   selectedSegmentId,
   onSelectSegment,
+  onMoveSegment,
   videoClips,
   selectedVideoClipId,
   onSelectVideoClip,
   onDropMediaToTimeline,
+  onMoveVideoClip,
   audioClips,
   selectedAudioClipId,
   onSelectAudioClip,
   onDropAudioToTimeline,
+  onMoveAudioClip,
   currentTime,
   totalDuration,
   onSeek,
@@ -73,8 +87,10 @@ export const BottomTimeline: React.FC<BottomTimelineProps> = ({
   const [audioMuted, setAudioMuted] = useState<boolean>(false);
   const [draggingTrackKind, setDraggingTrackKind] = useState<'video' | 'audio' | null>(null);
   const [dropGuideTime, setDropGuideTime] = useState<number | null>(null);
+  const [dragPreview, setDragPreview] = useState<DragPreviewState | null>(null);
 
   const trackAreaRef = useRef<HTMLDivElement>(null);
+  const justDraggedRef = useRef<boolean>(false);
 
   const getTimeFromClientX = (clientX: number): number => {
     if (!trackAreaRef.current) return 0;
@@ -88,7 +104,86 @@ export const BottomTimeline: React.FC<BottomTimelineProps> = ({
   };
 
   const handleTrackClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (justDraggedRef.current) {
+      justDraggedRef.current = false;
+      return;
+    }
     onSeek(getTimeFromClientX(e.clientX));
+  };
+
+  const startClipDrag = (
+    e: React.PointerEvent<HTMLButtonElement>,
+    kind: 'caption' | 'video' | 'audio',
+    id: string,
+    initialStart: number,
+    initialEnd: number
+  ) => {
+    if (e.button !== 0) return;
+    if (kind === 'video' && videoLocked) return;
+    if (!trackAreaRef.current) return;
+
+    e.stopPropagation();
+    const startClientX = e.clientX;
+    const clipDuration = Math.max(0.25, initialEnd - initialStart);
+    const frozenDuration = totalDuration;
+    const trackWidth = trackAreaRef.current.getBoundingClientRect().width || 1;
+    let hasMoved = false;
+    let latestStart = initialStart;
+
+    const trackClips =
+      kind === 'video' ? videoClips : kind === 'audio' ? audioClips : segments;
+
+    const handlePointerMove = (moveEvent: PointerEvent) => {
+      const dx = moveEvent.clientX - startClientX;
+      if (!hasMoved && Math.abs(dx) < 4) return;
+      hasMoved = true;
+
+      const dt = (dx / trackWidth) * frozenDuration;
+      let rawStart = Math.max(0, initialStart + dt);
+      if (snapEnabled) {
+        rawStart = Math.round(rawStart * 4) / 4;
+      }
+      const nextStart = resolveNonOverlappingStart(
+        rawStart,
+        clipDuration,
+        trackClips,
+        id
+      );
+      latestStart = nextStart;
+
+      setDragPreview({
+        kind,
+        id,
+        start: nextStart,
+        end: Number((nextStart + clipDuration).toFixed(2)),
+      });
+    };
+
+    const handlePointerUp = () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
+
+      if (hasMoved) {
+        justDraggedRef.current = true;
+        window.setTimeout(() => {
+          justDraggedRef.current = false;
+        }, 50);
+
+        setDragPreview(null);
+        if (kind === 'video') {
+          onMoveVideoClip(id, latestStart);
+        } else if (kind === 'audio') {
+          onMoveAudioClip(id, latestStart);
+        } else {
+          onMoveSegment(id, latestStart);
+        }
+      }
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
   };
 
   const handleTimelineDragOver = (e: React.DragEvent<HTMLDivElement>) => {
@@ -137,8 +232,9 @@ export const BottomTimeline: React.FC<BottomTimelineProps> = ({
   for (let t = 0; t <= totalDuration; t += step) {
     rulerTicks.push(t);
   }
-  if (rulerTicks[rulerTicks.length - 1] !== totalDuration) {
-    rulerTicks.push(Math.round(totalDuration));
+  const roundedEnd = Math.round(totalDuration);
+  if (roundedEnd > (rulerTicks[rulerTicks.length - 1] ?? -1)) {
+    rulerTicks.push(roundedEnd);
   }
 
   const playheadPercent = Math.min(100, Math.max(0, (currentTime / totalDuration) * 100));
@@ -350,7 +446,7 @@ export const BottomTimeline: React.FC<BottomTimelineProps> = ({
             {/* Time Ruler */}
             <div className="h-7 shrink-0 bg-[#131722]/75 border-b border-[#1E2433] relative">
               {rulerTicks.map((tick) => {
-                const leftPct = (tick / totalDuration) * 100;
+                const leftPct = Math.min(100, (tick / totalDuration) * 100);
                 return (
                   <div
                     key={tick}
@@ -375,31 +471,45 @@ export const BottomTimeline: React.FC<BottomTimelineProps> = ({
               )}
               {captionsVisible &&
                 segments.map((seg) => {
-                  const leftPct = (seg.start / totalDuration) * 100;
-                  const widthPct = ((seg.end - seg.start) / totalDuration) * 100;
+                  const isDraggingThis =
+                    dragPreview?.kind === 'caption' && dragPreview.id === seg.id;
+                  const displayStart = isDraggingThis ? dragPreview.start : seg.start;
+                  const displayEnd = isDraggingThis ? dragPreview.end : seg.end;
+                  const leftPct = (displayStart / totalDuration) * 100;
+                  const widthPct = ((displayEnd - displayStart) / totalDuration) * 100;
                   const isSelected = seg.id === selectedSegmentId;
 
                   return (
                     <button
                       key={seg.id}
                       type="button"
+                      onPointerDown={(e) =>
+                        startClipDrag(e, 'caption', seg.id, seg.start, seg.end)
+                      }
                       onClick={(e) => {
                         e.stopPropagation();
+                        if (justDraggedRef.current) {
+                          justDraggedRef.current = false;
+                          return;
+                        }
                         onSelectSegment(seg);
                       }}
+                      title="Hold and drag to reposition"
                       style={{
                         left: `calc(${leftPct}% + 2px)`,
                         width: `calc(${widthPct}% - 4px)`,
                       }}
                       className={`absolute top-1.5 bottom-1.5 rounded-lg px-2 py-1 text-left overflow-hidden border transition-colors flex flex-col justify-between ${
-                        isSelected
-                          ? 'bg-[#FBBF24]/15 border-[#FBBF24] shadow-sm'
-                          : 'bg-[#1E2433]/80 border-[#2D364E] hover:border-[#6366F1]'
+                        isDraggingThis
+                          ? 'z-10 cursor-grabbing bg-[#FBBF24]/25 border-[#FBBF24] ring-1 ring-[#FBBF24] shadow-lg'
+                          : isSelected
+                          ? 'cursor-grab bg-[#FBBF24]/15 border-[#FBBF24] shadow-sm'
+                          : 'cursor-grab bg-[#1E2433]/80 border-[#2D364E] hover:border-[#6366F1]'
                       }`}
                     >
                       <span className="text-[10px] font-medium text-slate-100 truncate block">
                         <span className="font-mono-tabular text-slate-400 mr-1">
-                          {formatTimeMMSS(seg.start)}
+                          {formatTimeMMSS(displayStart)}
                         </span>
                         {seg.text}
                       </span>
@@ -437,26 +547,44 @@ export const BottomTimeline: React.FC<BottomTimelineProps> = ({
                 </span>
               ) : (
                 videoClips.map((clip) => {
-                  const leftPct = (clip.start / totalDuration) * 100;
-                  const widthPct = ((clip.end - clip.start) / totalDuration) * 100;
+                  const isDraggingThis =
+                    dragPreview?.kind === 'video' && dragPreview.id === clip.id;
+                  const displayStart = isDraggingThis ? dragPreview.start : clip.start;
+                  const displayEnd = isDraggingThis ? dragPreview.end : clip.end;
+                  const leftPct = (displayStart / totalDuration) * 100;
+                  const widthPct = ((displayEnd - displayStart) / totalDuration) * 100;
                   const isSelected = clip.id === selectedVideoClipId;
 
                   return (
                     <button
                       key={clip.id}
                       type="button"
+                      onPointerDown={(e) =>
+                        startClipDrag(e, 'video', clip.id, clip.start, clip.end)
+                      }
                       onClick={(e) => {
                         e.stopPropagation();
+                        if (justDraggedRef.current) {
+                          justDraggedRef.current = false;
+                          return;
+                        }
                         onSelectVideoClip(clip);
                       }}
+                      title={
+                        videoLocked
+                          ? 'Video track is locked'
+                          : 'Hold and drag to reposition'
+                      }
                       style={{
                         left: `calc(${leftPct}% + 2px)`,
                         width: `calc(${widthPct}% - 4px)`,
                       }}
                       className={`absolute top-1.5 bottom-1.5 rounded-lg border overflow-hidden text-left transition-colors flex items-center ${
-                        isSelected
-                          ? 'border-[#6366F1] ring-1 ring-[#6366F1] bg-[#1E2433]'
-                          : 'border-[#252D42] bg-[#131722] hover:border-[#6366F1]/70'
+                        isDraggingThis
+                          ? 'z-10 cursor-grabbing border-[#818CF8] ring-2 ring-[#6366F1] bg-[#1E2433] shadow-lg'
+                          : isSelected
+                          ? `${videoLocked ? 'cursor-not-allowed' : 'cursor-grab'} border-[#6366F1] ring-1 ring-[#6366F1] bg-[#1E2433]`
+                          : `${videoLocked ? 'cursor-not-allowed' : 'cursor-grab'} border-[#252D42] bg-[#131722] hover:border-[#6366F1]/70`
                       } ${videoLocked ? 'opacity-75' : ''}`}
                     >
                       <div className="h-full w-10 shrink-0 bg-black border-r border-[#1E2433] overflow-hidden flex items-center justify-center">
@@ -472,7 +600,7 @@ export const BottomTimeline: React.FC<BottomTimelineProps> = ({
                               // ignore
                             }
                           }}
-                          className="w-full h-full object-cover"
+                          className="w-full h-full object-cover pointer-events-none"
                         />
                       </div>
                       <div className="min-w-0 flex-1 px-2 flex items-center justify-between gap-2">
@@ -480,7 +608,7 @@ export const BottomTimeline: React.FC<BottomTimelineProps> = ({
                           {clip.title}
                         </span>
                         <span className="text-[10px] font-mono-tabular text-slate-400 shrink-0">
-                          {formatTimeMMSS(clip.start)} - {formatTimeMMSS(clip.end)}
+                          {formatTimeMMSS(displayStart)} - {formatTimeMMSS(displayEnd)}
                         </span>
                       </div>
                     </button>
@@ -505,26 +633,40 @@ export const BottomTimeline: React.FC<BottomTimelineProps> = ({
                 </span>
               ) : (
                 audioClips.map((clip) => {
-                  const leftPct = (clip.start / totalDuration) * 100;
-                  const widthPct = ((clip.end - clip.start) / totalDuration) * 100;
+                  const isDraggingThis =
+                    dragPreview?.kind === 'audio' && dragPreview.id === clip.id;
+                  const displayStart = isDraggingThis ? dragPreview.start : clip.start;
+                  const displayEnd = isDraggingThis ? dragPreview.end : clip.end;
+                  const leftPct = (displayStart / totalDuration) * 100;
+                  const widthPct = ((displayEnd - displayStart) / totalDuration) * 100;
                   const isSelected = clip.id === selectedAudioClipId;
 
                   return (
                     <button
                       key={clip.id}
                       type="button"
+                      onPointerDown={(e) =>
+                        startClipDrag(e, 'audio', clip.id, clip.start, clip.end)
+                      }
                       onClick={(e) => {
                         e.stopPropagation();
+                        if (justDraggedRef.current) {
+                          justDraggedRef.current = false;
+                          return;
+                        }
                         onSelectAudioClip(clip);
                       }}
+                      title="Hold and drag to reposition"
                       style={{
                         left: `calc(${leftPct}% + 2px)`,
                         width: `calc(${widthPct}% - 4px)`,
                       }}
                       className={`absolute top-1.5 bottom-1.5 rounded-lg border px-2 py-1 overflow-hidden text-left transition-colors flex flex-col justify-between ${
-                        isSelected
-                          ? 'border-[#6366F1] ring-1 ring-[#6366F1] bg-[#1E2433]'
-                          : 'border-[#252D42] bg-[#131722]/90 hover:border-[#6366F1]/70'
+                        isDraggingThis
+                          ? 'z-10 cursor-grabbing border-[#818CF8] ring-2 ring-[#6366F1] bg-[#1E2433] shadow-lg'
+                          : isSelected
+                          ? 'cursor-grab border-[#6366F1] ring-1 ring-[#6366F1] bg-[#1E2433]'
+                          : 'cursor-grab border-[#252D42] bg-[#131722]/90 hover:border-[#6366F1]/70'
                       } ${audioMuted ? 'opacity-35' : 'opacity-95'}`}
                     >
                       <div className="flex items-center justify-between gap-2 min-w-0">
@@ -532,7 +674,7 @@ export const BottomTimeline: React.FC<BottomTimelineProps> = ({
                           {clip.title}
                         </span>
                         <span className="text-[10px] font-mono-tabular text-slate-400 shrink-0">
-                          {formatTimeMMSS(clip.start)} - {formatTimeMMSS(clip.end)}
+                          {formatTimeMMSS(displayStart)} - {formatTimeMMSS(displayEnd)}
                         </span>
                       </div>
                       <div className="flex items-center justify-between gap-[2px] h-3 opacity-85">
@@ -563,6 +705,16 @@ export const BottomTimeline: React.FC<BottomTimelineProps> = ({
                   left: `${Math.min(100, Math.max(0, (dropGuideTime / totalDuration) * 100))}%`,
                 }}
                 className="absolute top-7 bottom-0 w-0.5 bg-[#6366F1] pointer-events-none z-20"
+              />
+            )}
+
+            {/* Reposition Start Alignment Guide */}
+            {dragPreview !== null && (
+              <div
+                style={{
+                  left: `${Math.min(100, Math.max(0, (dragPreview.start / totalDuration) * 100))}%`,
+                }}
+                className="absolute top-7 bottom-0 w-px bg-[#FBBF24] pointer-events-none z-20"
               />
             )}
 
