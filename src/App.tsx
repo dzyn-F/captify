@@ -17,6 +17,7 @@ import {
   TimelineVideoClip,
   TopMode,
   TranscriptSegment,
+  WhisperModelVariant,
 } from './types/editor';
 import { TopHeaderBar } from './components/TopHeaderBar';
 import { LeftNavRail } from './components/LeftNavRail';
@@ -427,7 +428,10 @@ export default function App() {
     pushHistory(nextSegments, styleConfig);
   };
 
-  const transcribe = async (language: string): Promise<void> => {
+  const transcribe = async (
+    language: string,
+    modelVariant: WhisperModelVariant = 'base'
+  ): Promise<void> => {
     if (isTranscribing) return;
 
     const timelineVideoSources: TimelineAudioSourceClip[] =
@@ -605,6 +609,7 @@ export default function App() {
             requestId,
             audio,
             language: whisperLang,
+            modelVariant,
             activeRanges,
           },
           [audio.buffer]
@@ -658,8 +663,14 @@ export default function App() {
       setSelectedAudioClipId(null);
       setCurrentTime(Number((timelineSegments[0].start + 0.01).toFixed(2)));
       setTranscribeProgress(100);
+      const variantLabel =
+        modelVariant === 'tiny'
+          ? 'Tiny'
+          : modelVariant === 'small'
+          ? 'Small'
+          : 'Base';
       setTranscribeStatus(
-        `Generated ${timelineSegments.length} captions (${result.device.toUpperCase()}).`
+        `Generated ${timelineSegments.length} captions (Whisper ${variantLabel} · ${result.device.toUpperCase()}).`
       );
     } catch (err) {
       const msg =

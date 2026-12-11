@@ -1,5 +1,7 @@
 export type TopMode = 'editor' | 'source' | 'export';
 
+export type WhisperModelVariant = 'tiny' | 'base' | 'small';
+
 export interface SourceTrimRange {
   start: number;
   end: number;

@@ -30,6 +30,7 @@ import {
   MediaAssetItem,
   RailTab,
   TranscriptSegment,
+  WhisperModelVariant,
 } from '../types/editor';
 import { formatTimeMMSS } from '../utils/timecode';
 import { splitWordsIntoLines } from '../utils/captionsParser';
@@ -47,7 +48,10 @@ interface LeftWorkspacePanelProps {
   onSearchChange: (q: string) => void;
   onSelectSegment: (segment: TranscriptSegment) => void;
   onUpdateSegmentText: (id: string, newText: string) => void;
-  onAutoCaption: (language: string) => Promise<void>;
+  onAutoCaption: (
+    language: string,
+    modelVariant: WhisperModelVariant
+  ) => Promise<void>;
   isTranscribing: boolean;
   transcribeStatus: string | null;
   transcribeProgress: number | null;
@@ -149,6 +153,8 @@ export const LeftWorkspacePanel: React.FC<LeftWorkspacePanelProps> = ({
   // Overhauled Transcript panel state
   const [expandedOption, setExpandedOption] = useState<'auto' | 'manual' | null>(null);
   const [autoLanguage, setAutoLanguage] = useState<string>('English (US)');
+  const [whisperVariant, setWhisperVariant] =
+    useState<WhisperModelVariant>('base');
   const [uploadFeedback, setUploadFeedback] = useState<ActionFeedback | null>(null);
   const [isDraggingCaptionFile, setIsDraggingCaptionFile] = useState(false);
   const [manualText, setManualText] = useState('');
@@ -1013,9 +1019,10 @@ export const LeftWorkspacePanel: React.FC<LeftWorkspacePanelProps> = ({
                 </label>
                 <select
                   id="auto-caption-lang"
+                  disabled={isTranscribing}
                   value={autoLanguage}
                   onChange={(e) => setAutoLanguage(e.target.value)}
-                  className="w-full bg-[#0B0E14] border border-[#283044] focus:border-[#6366F1] rounded-lg px-2.5 py-1.5 text-xs text-slate-100 outline-none"
+                  className="w-full bg-[#0B0E14] border border-[#283044] focus:border-[#6366F1] disabled:opacity-60 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 outline-none"
                 >
                   <option value="English (US)">English (US)</option>
                   <option value="Spanish">Spanish</option>
@@ -1025,11 +1032,33 @@ export const LeftWorkspacePanel: React.FC<LeftWorkspacePanelProps> = ({
                 </select>
               </div>
 
+              <div className="space-y-1">
+                <label
+                  htmlFor="auto-caption-whisper-model"
+                  className="text-[10px] font-medium text-slate-400 block"
+                >
+                  Whisper Variant
+                </label>
+                <select
+                  id="auto-caption-whisper-model"
+                  disabled={isTranscribing}
+                  value={whisperVariant}
+                  onChange={(e) =>
+                    setWhisperVariant(e.target.value as WhisperModelVariant)
+                  }
+                  className="w-full bg-[#0B0E14] border border-[#283044] focus:border-[#6366F1] disabled:opacity-60 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 outline-none"
+                >
+                  <option value="tiny">Tiny (Fastest)</option>
+                  <option value="base">Base (Balanced)</option>
+                  <option value="small">Small (High Accuracy)</option>
+                </select>
+              </div>
+
               <button
                 type="button"
                 disabled={isTranscribing}
                 onClick={() => {
-                  void onAutoCaption(autoLanguage);
+                  void onAutoCaption(autoLanguage, whisperVariant);
                 }}
                 className="w-full py-2 px-3 rounded-lg bg-[#6366F1] hover:bg-[#5558E6] active:bg-[#4F46E5] disabled:opacity-60 disabled:pointer-events-none text-xs font-semibold text-white flex items-center justify-center gap-1.5 transition-colors shadow-sm"
               >

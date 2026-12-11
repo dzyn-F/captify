@@ -5,10 +5,20 @@ import {
   type AutomaticSpeechRecognitionPipeline,
 } from '@huggingface/transformers';
 
+import type { WhisperModelVariant } from '../types/editor';
+
 // Always fetch models from Hugging Face CDN rather than local /models/ paths
 env.allowLocalModels = false;
 
-const WHISPER_MODEL_ID = 'onnx-community/whisper-base_timestamped';
+const WHISPER_MODELS: Record<
+  WhisperModelVariant,
+  { id: string; label: string }
+> = {
+  tiny: { id: 'onnx-community/whisper-tiny_timestamped', label: 'Whisper Tiny' },
+  base: { id: 'onnx-community/whisper-base_timestamped', label: 'Whisper Base' },
+  small: { id: 'onnx-community/whisper-small_timestamped', label: 'Whisper Small' },
+};
+
 const SAMPLE_RATE = 16000;
 
 type WorkerDevice = 'webgpu' | 'wasm';
@@ -28,6 +38,7 @@ interface TranscribeRequestMessage {
   requestId: string;
   audio: Float32Array;
   language?: string;
+  modelVariant?: WhisperModelVariant;
   activeRanges?: TimelineAudioRange[];
 }
 
@@ -54,6 +65,7 @@ const workerScope = globalThis as unknown as {
 
 let cachedDevice: WorkerDevice | null = null;
 let cachedSupportsFp16 = false;
+let cachedModelVariant: WhisperModelVariant | null = null;
 let cachedPipelinePromise: Promise<AutomaticSpeechRecognitionPipeline> | null =
   null;
 
@@ -79,11 +91,14 @@ async function detectDevice(): Promise<WebGpuCapability> {
 
 async function getTranscriber(
   requestId: string,
+  modelVariant: WhisperModelVariant = 'base',
   forcedDevice?: WorkerDevice
 ): Promise<{
   transcriber: AutomaticSpeechRecognitionPipeline;
   device: WorkerDevice;
+  modelVariant: WhisperModelVariant;
 }> {
+  const modelMeta = WHISPER_MODELS[modelVariant] ?? WHISPER_MODELS.base;
   let targetDevice: WorkerDevice;
   let supportsFp16 = cachedSupportsFp16;
 
@@ -98,16 +113,31 @@ async function getTranscriber(
     supportsFp16 = cap.supportsFp16;
   }
 
-  if (!cachedPipelinePromise || cachedDevice !== targetDevice) {
+  if (
+    !cachedPipelinePromise ||
+    cachedDevice !== targetDevice ||
+    cachedModelVariant !== modelVariant
+  ) {
+    const prevPipeline = cachedPipelinePromise;
+    if (prevPipeline) {
+      prevPipeline
+        .then((p) => {
+          const disposable = p as unknown as { dispose?: () => Promise<void> | void };
+          return disposable.dispose?.();
+        })
+        .catch(() => {});
+    }
+
     cachedDevice = targetDevice;
     cachedSupportsFp16 = supportsFp16;
+    cachedModelVariant = modelVariant;
 
     workerScope.postMessage({
       type: 'status',
       requestId,
       status: 'loading-model',
       progress: 0,
-      message: `Loading Whisper Base (${targetDevice.toUpperCase()})...`,
+      message: `Loading ${modelMeta.label} (${targetDevice.toUpperCase()})...`,
     });
 
     // Avoid q4 decoder quantization on WebGPU because 4-bit weights frequently
@@ -121,7 +151,7 @@ async function getTranscriber(
 
     const loadPromise = pipeline(
       'automatic-speech-recognition',
-      WHISPER_MODEL_ID,
+      modelMeta.id,
       {
         device: targetDevice,
         dtype,
@@ -134,7 +164,7 @@ async function getTranscriber(
               status: 'downloading',
               progress: pct,
               file: info.file,
-              message: `Downloading Whisper Base (${pct}%)...`,
+              message: `Downloading ${modelMeta.label} (${pct}%)...`,
             });
           } else if (info.status === 'initiate') {
             workerScope.postMessage({
@@ -143,7 +173,7 @@ async function getTranscriber(
               status: 'downloading',
               message: info.file
                 ? `Fetching ${info.file.split('/').pop()}...`
-                : 'Preparing Whisper model files...',
+                : `Preparing ${modelMeta.label} files...`,
             });
           } else if (info.status === 'ready') {
             workerScope.postMessage({
@@ -151,7 +181,7 @@ async function getTranscriber(
               requestId,
               status: 'ready',
               progress: 100,
-              message: `Whisper Base ready (${targetDevice.toUpperCase()}).`,
+              message: `${modelMeta.label} ready (${targetDevice.toUpperCase()}).`,
             });
           }
         },
@@ -162,13 +192,14 @@ async function getTranscriber(
       if (cachedPipelinePromise === loadPromise) {
         cachedPipelinePromise = null;
         cachedDevice = null;
+        cachedModelVariant = null;
       }
       throw err;
     });
   }
 
   const transcriber = await cachedPipelinePromise;
-  return { transcriber, device: targetDevice };
+  return { transcriber, device: targetDevice, modelVariant };
 }
 
 function segmentSingleSpan(
@@ -497,21 +528,25 @@ workerScope.addEventListener('message', async (event) => {
   const msg = event.data;
   if (!msg || msg.type !== 'transcribe') return;
 
-  const { requestId, audio, language, activeRanges } = msg;
+  const { requestId, audio, language, modelVariant = 'base', activeRanges } = msg;
+  const resolvedVariant: WhisperModelVariant =
+    modelVariant === 'tiny' || modelVariant === 'small' ? modelVariant : 'base';
 
   try {
     let loaded: {
       transcriber: AutomaticSpeechRecognitionPipeline;
       device: WorkerDevice;
+      modelVariant: WhisperModelVariant;
     };
 
     try {
-      loaded = await getTranscriber(requestId);
+      loaded = await getTranscriber(requestId, resolvedVariant);
     } catch (loadErr) {
       if (cachedDevice === 'webgpu') {
         cachedPipelinePromise = null;
         cachedDevice = null;
-        loaded = await getTranscriber(requestId, 'wasm');
+        cachedModelVariant = null;
+        loaded = await getTranscriber(requestId, resolvedVariant, 'wasm');
       } else {
         throw loadErr;
       }
@@ -522,7 +557,7 @@ workerScope.addEventListener('message', async (event) => {
       requestId,
       status: 'transcribing',
       progress: 0,
-      message: `Transcribing speech (${loaded.device.toUpperCase()})...`,
+      message: `Transcribing speech (${WHISPER_MODELS[resolvedVariant].label} · ${loaded.device.toUpperCase()})...`,
     });
 
     let output: {
@@ -543,7 +578,8 @@ workerScope.addEventListener('message', async (event) => {
       if (loaded.device === 'webgpu') {
         cachedPipelinePromise = null;
         cachedDevice = null;
-        loaded = await getTranscriber(requestId, 'wasm');
+        cachedModelVariant = null;
+        loaded = await getTranscriber(requestId, resolvedVariant, 'wasm');
         output = await runTranscription(
           loaded.transcriber,
           audio,
@@ -560,6 +596,7 @@ workerScope.addEventListener('message', async (event) => {
       type: 'result',
       requestId,
       device: loaded.device,
+      modelVariant: loaded.modelVariant,
       text: output.text,
       chunks: output.chunks,
     });
