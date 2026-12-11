@@ -14,7 +14,6 @@ import {
 import {
   AspectRatioOption,
   CaptionStyleConfig,
-  TopMode,
   TranscriptSegment,
 } from '../types/editor';
 import { formatTimecode } from '../utils/timecode';
@@ -39,7 +38,6 @@ interface CenterStageCanvasProps {
   videoUrl?: string;
   videoTimeOffset?: number;
   onOpenMediaTab?: () => void;
-  activeMode: TopMode;
   isExpandedPreview: boolean;
   onToggleExpandedPreview: () => void;
 }
@@ -65,7 +63,6 @@ export const CenterStageCanvas: React.FC<CenterStageCanvasProps> = ({
   videoUrl,
   videoTimeOffset,
   onOpenMediaTab,
-  activeMode,
   isExpandedPreview,
   onToggleExpandedPreview,
 }) => {
@@ -206,16 +203,6 @@ export const CenterStageCanvas: React.FC<CenterStageCanvasProps> = ({
                   />
                 )}
               </div>
-
-              {/* Review Mode Safe Zone Guides */}
-              {activeMode === 'review' && (
-                <div className="absolute inset-0 pointer-events-none border-[14px] border-[#6366F1]/10">
-                  <div className="absolute inset-x-3 top-3 bottom-24 border border-dashed border-white/25 rounded-md" />
-                  <span className="absolute top-4 left-4 text-[10px] font-mono-tabular text-white/70 bg-black/50 px-1.5 py-0.5 rounded">
-                    Safe Zone ({aspectRatio})
-                  </span>
-                </div>
-              )}
 
               {/* Live Styled Caption Overlay */}
               {activeSegment && (

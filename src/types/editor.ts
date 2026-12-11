@@ -1,4 +1,17 @@
-export type TopMode = 'editor' | 'review' | 'export';
+export type TopMode = 'editor' | 'source' | 'export';
+
+export interface SourceTrimRange {
+  start: number;
+  end: number;
+}
+
+export interface SourceCutClip {
+  id: string;
+  mediaId: string;
+  label: string;
+  start: number;
+  end: number;
+}
 
 export type RailTab =
   | 'media'

@@ -1,8 +1,8 @@
 import React, { useState, useRef, useEffect } from 'react';
 import {
   CheckCircle2,
+  Clapperboard,
   Download,
-  Eye,
   Film,
   Pencil,
   Redo2,
@@ -63,7 +63,7 @@ export const TopHeaderBar: React.FC<TopHeaderBarProps> = ({
 
   const modes: { id: TopMode; label: string; icon: React.ReactNode }[] = [
     { id: 'editor', label: 'Editor', icon: <SlidersHorizontal className="w-3.5 h-3.5" /> },
-    { id: 'review', label: 'Review', icon: <Eye className="w-3.5 h-3.5" /> },
+    { id: 'source', label: 'Source', icon: <Clapperboard className="w-3.5 h-3.5" /> },
     { id: 'export', label: 'Export', icon: <Download className="w-3.5 h-3.5" /> },
   ];
 

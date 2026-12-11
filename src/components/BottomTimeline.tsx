@@ -30,7 +30,11 @@ interface BottomTimelineProps {
   videoClips: TimelineVideoClip[];
   selectedVideoClipId: string | null;
   onSelectVideoClip: (clip: TimelineVideoClip) => void;
-  onDropMediaToTimeline: (mediaId: string, dropTime: number) => void;
+  onDropMediaToTimeline: (
+    mediaId: string,
+    dropTime: number,
+    trim?: { sourceOffset: number; duration: number; label?: string }
+  ) => void;
   onMoveVideoClip: (id: string, newStart: number) => void;
   audioClips: TimelineAudioClip[];
   selectedAudioClipId: string | null;
@@ -216,7 +220,33 @@ export const BottomTimeline: React.FC<BottomTimelineProps> = ({
     if (mediaId) {
       if (videoLocked) return;
       e.preventDefault();
-      onDropMediaToTimeline(mediaId, dropTime);
+      let trimPayload:
+        | { sourceOffset: number; duration: number; label?: string }
+        | undefined;
+      const rawTrim = e.dataTransfer.getData('application/x-captify-trim');
+      if (rawTrim) {
+        try {
+          const parsed = JSON.parse(rawTrim) as {
+            sourceOffset?: number;
+            duration?: number;
+            label?: string;
+          };
+          if (
+            typeof parsed.sourceOffset === 'number' &&
+            typeof parsed.duration === 'number' &&
+            parsed.duration > 0
+          ) {
+            trimPayload = {
+              sourceOffset: Math.max(0, parsed.sourceOffset),
+              duration: Math.max(0.25, parsed.duration),
+              label: parsed.label,
+            };
+          }
+        } catch {
+          // Ignore malformed trim payload
+        }
+      }
+      onDropMediaToTimeline(mediaId, dropTime, trimPayload);
       return;
     }
 

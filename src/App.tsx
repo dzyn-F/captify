@@ -11,6 +11,8 @@ import {
   CaptionStyleConfig,
   MediaAssetItem,
   RailTab,
+  SourceCutClip,
+  SourceTrimRange,
   TimelineAudioClip,
   TimelineVideoClip,
   TopMode,
@@ -23,6 +25,7 @@ import { CenterStageCanvas } from './components/CenterStageCanvas';
 import { RightInspectorPanel } from './components/RightInspectorPanel';
 import { BottomTimeline } from './components/BottomTimeline';
 import { ExportModal } from './components/ExportModal';
+import { SourceWorkspace } from './components/SourceWorkspace';
 import { formatTimeMMSS } from './utils/timecode';
 import { resolveNonOverlappingStart } from './utils/timeline';
 import {
@@ -75,6 +78,12 @@ export default function App() {
   const [activeAudioId, setActiveAudioId] = useState<string>('');
   const [timelineAudioClips, setTimelineAudioClips] = useState<TimelineAudioClip[]>([]);
   const [selectedAudioClipId, setSelectedAudioClipId] = useState<string | null>(null);
+  const [sourceTrimsByMedia, setSourceTrimsByMedia] = useState<
+    Record<string, SourceTrimRange>
+  >({});
+  const [sourceCutsByMedia, setSourceCutsByMedia] = useState<
+    Record<string, SourceCutClip[]>
+  >({});
   const [isExportOpen, setIsExportOpen] = useState<boolean>(false);
   const audioPlayerRef = useRef<HTMLAudioElement>(null);
 
@@ -270,19 +279,27 @@ export default function App() {
     setIsPlaying(false);
   };
 
-  const handleDropMediaToTimeline = (mediaId: string, dropTime: number) => {
+  const handleDropMediaToTimeline = (
+    mediaId: string,
+    dropTime: number,
+    trim?: { sourceOffset: number; duration: number; label?: string }
+  ) => {
     const media = mediaClips.find((m) => m.id === mediaId);
     if (!media || !media.videoUrl) return;
-    const duration = media.durationSeconds ?? 8;
+    const duration = trim
+      ? Math.max(0.3, trim.duration)
+      : media.durationSeconds ?? 8;
+    const sourceOffset = trim ? Math.max(0, trim.sourceOffset) : 0;
     const start = resolveNonOverlappingStart(dropTime, duration, timelineVideoClips);
     const end = Number((start + duration).toFixed(2));
     const newClip: TimelineVideoClip = {
       id: `tl-vid-${Date.now()}`,
       mediaId: media.id,
-      title: media.title,
+      title: trim?.label ? `${media.title} · ${trim.label}` : media.title,
       videoUrl: media.videoUrl,
       start,
       end,
+      sourceOffset,
     };
     setTimelineVideoClips((prev) => [...prev, newClip]);
     setSelectedVideoClipId(newClip.id);
@@ -940,9 +957,12 @@ export default function App() {
   };
 
   const handleModeChange = (mode: TopMode) => {
+    setIsPlaying(false);
     setActiveMode(mode);
+    if (mode === 'source') {
+      setIsExpandedPreview(false);
+    }
     if (mode === 'export') {
-      setIsPlaying(false);
       setIsExportOpen(true);
     }
   };
@@ -1023,6 +1043,16 @@ export default function App() {
       URL.revokeObjectURL(target.videoUrl);
     }
     setTimelineVideoClips((prev) => prev.filter((c) => c.mediaId !== id));
+    setSourceTrimsByMedia((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    setSourceCutsByMedia((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
     setMediaClips((prev) => {
       const next = prev.filter((c) => c.id !== id);
       if (activeMediaId === id) {
@@ -1129,106 +1159,31 @@ export default function App() {
 
       {/* Main Studio Body */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
-        {/* 2. Left Vertical Navigation Rail */}
-        <LeftNavRail
-          activeTab={activeRailTab}
-          onSelectTab={setActiveRailTab}
-        />
-
-        {/* Center Workspace + Bottom Multi-Track Timeline */}
-        <div className="flex-1 min-w-0 flex flex-col min-h-0 overflow-hidden">
-          <div className="flex-1 min-h-0 flex overflow-hidden">
-            {/* 3. Left Workspace Panel (320px wide) */}
-            {!isExpandedPreview && (
-              <LeftWorkspacePanel
-                activeTab={activeRailTab}
-                segments={segments}
-                activeSegmentId={activeSegment?.id ?? selectedSegmentId}
-                searchQuery={searchQuery}
-                onSearchChange={setSearchQuery}
-                onSelectSegment={handleSelectSegment}
-                onUpdateSegmentText={handleUpdateSegmentText}
-                onAutoCaption={transcribe}
-                isTranscribing={isTranscribing}
-                transcribeStatus={transcribeStatus}
-                transcribeProgress={transcribeProgress}
-                transcribeError={transcribeError}
-                srtDownloadUrl={srtDownloadUrl}
-                srtFileName={srtFileName}
-                onUploadCaptionFile={handleUploadCaptionFile}
-                onAddManualCaption={handleAddManualCaption}
-                onDeleteSegment={handleDeleteSegment}
-                onClearSegments={() => {
-                  handleClearSegments();
-                  setTranscribeError(null);
-                  setTranscribeStatus(null);
-                  setTranscribeProgress(null);
-                  if (srtUrlRef.current) {
-                    URL.revokeObjectURL(srtUrlRef.current);
-                    srtUrlRef.current = null;
-                  }
-                  setSrtDownloadUrl(null);
-                }}
-                mediaClips={mediaClips}
-                activeMediaId={activeMediaId}
-                onSelectMedia={handleSelectMedia}
-                onImportMediaFiles={handleImportMediaFiles}
-                onRemoveMedia={handleRemoveMedia}
-                styleConfig={styleConfig}
-                onChangeStyleConfig={handleChangeStyle}
-                presets={CAPTION_PRESETS}
-                onApplyPreset={handleApplyPreset}
-                audioTracks={audioTracks}
-                activeAudioId={activeAudioId}
-                onSelectAudio={setActiveAudioId}
-                onImportAudioFiles={handleImportAudioFiles}
-                onRemoveAudio={handleRemoveAudio}
-              />
-            )}
-
-            {/* 4. Center Stage Canvas */}
-            <CenterStageCanvas
-              currentTime={currentTime}
-              totalDuration={effectiveDuration}
-              isPlaying={isPlaying}
-              onTogglePlay={() => setIsPlaying((p) => !p)}
-              onSeek={(t) => setCurrentTime(t)}
-              volume={volume}
-              isMuted={isMuted}
-              onVolumeChange={(v) => {
-                setVolume(v);
-                if (v > 0 && isMuted) setIsMuted(false);
+        {activeMode === 'source' ? (
+          <div className="flex-1 min-w-0 flex flex-col min-h-0 overflow-hidden">
+            <SourceWorkspace
+              mediaClips={mediaClips}
+              activeMediaId={activeMediaId}
+              onSelectMedia={handleSelectMedia}
+              onImportMediaFiles={handleImportMediaFiles}
+              onRemoveMedia={handleRemoveMedia}
+              trimsByMedia={sourceTrimsByMedia}
+              cutsByMedia={sourceCutsByMedia}
+              onUpdateTrim={(mediaId, range) =>
+                setSourceTrimsByMedia((prev) => ({ ...prev, [mediaId]: range }))
+              }
+              onUpdateCuts={(mediaId, cuts) =>
+                setSourceCutsByMedia((prev) => ({ ...prev, [mediaId]: cuts }))
+              }
+              onAddTrimmedClipToTimeline={(mediaId, trim) => {
+                const nextDropTime = timelineVideoClips.reduce(
+                  (max, clip) => Math.max(max, clip.end),
+                  0
+                );
+                handleDropMediaToTimeline(mediaId, nextDropTime, trim);
               }}
-              onToggleMute={() => setIsMuted((m) => !m)}
-              aspectRatio={aspectRatio}
-              onAspectRatioChange={setAspectRatio}
-              zoomPercent={zoomPercent}
-              onZoomChange={setZoomPercent}
-              activeSegment={activeSegment}
-              styleConfig={styleConfig}
-              videoUrl={
-                timelineVideoClips.length > 0
-                  ? activeTimelineVideo?.videoUrl
-                  : activeMedia?.videoUrl
-              }
-              videoTimeOffset={
-                timelineVideoClips.length > 0 && activeTimelineVideo
-                  ? Math.max(
-                      0,
-                      (activeTimelineVideo.sourceOffset ?? 0) +
-                        (currentTime - activeTimelineVideo.start)
-                    )
-                  : undefined
-              }
-              onOpenMediaTab={() => setActiveRailTab('media')}
-              activeMode={activeMode}
-              isExpandedPreview={isExpandedPreview}
-              onToggleExpandedPreview={() => setIsExpandedPreview((e) => !e)}
             />
-          </div>
 
-          {/* 6. Bottom Multi-Track Timeline (240px height) */}
-          {!isExpandedPreview && (
             <BottomTimeline
               segments={segments}
               selectedSegmentId={activeSegment?.id ?? selectedSegmentId}
@@ -1251,18 +1206,144 @@ export default function App() {
               onDeleteSelected={handleDeleteSelected}
               isPlaying={isPlaying}
             />
-          )}
-        </div>
+          </div>
+        ) : (
+          <>
+            {/* 2. Left Vertical Navigation Rail */}
+            <LeftNavRail
+              activeTab={activeRailTab}
+              onSelectTab={setActiveRailTab}
+            />
 
-        {/* 5. Right Inspector Panel (320px wide) */}
-        {!isExpandedPreview && (
-          <RightInspectorPanel
-            styleConfig={styleConfig}
-            presets={CAPTION_PRESETS}
-            onApplyPreset={handleApplyPreset}
-            onChangeStyle={handleChangeStyle}
-            onResetStyle={handleResetStyle}
-          />
+            {/* Center Workspace + Bottom Multi-Track Timeline */}
+            <div className="flex-1 min-w-0 flex flex-col min-h-0 overflow-hidden">
+              <div className="flex-1 min-h-0 flex overflow-hidden">
+                {/* 3. Left Workspace Panel (320px wide) */}
+                {!isExpandedPreview && (
+                  <LeftWorkspacePanel
+                    activeTab={activeRailTab}
+                    segments={segments}
+                    activeSegmentId={activeSegment?.id ?? selectedSegmentId}
+                    searchQuery={searchQuery}
+                    onSearchChange={setSearchQuery}
+                    onSelectSegment={handleSelectSegment}
+                    onUpdateSegmentText={handleUpdateSegmentText}
+                    onAutoCaption={transcribe}
+                    isTranscribing={isTranscribing}
+                    transcribeStatus={transcribeStatus}
+                    transcribeProgress={transcribeProgress}
+                    transcribeError={transcribeError}
+                    srtDownloadUrl={srtDownloadUrl}
+                    srtFileName={srtFileName}
+                    onUploadCaptionFile={handleUploadCaptionFile}
+                    onAddManualCaption={handleAddManualCaption}
+                    onDeleteSegment={handleDeleteSegment}
+                    onClearSegments={() => {
+                      handleClearSegments();
+                      setTranscribeError(null);
+                      setTranscribeStatus(null);
+                      setTranscribeProgress(null);
+                      if (srtUrlRef.current) {
+                        URL.revokeObjectURL(srtUrlRef.current);
+                        srtUrlRef.current = null;
+                      }
+                      setSrtDownloadUrl(null);
+                    }}
+                    mediaClips={mediaClips}
+                    activeMediaId={activeMediaId}
+                    onSelectMedia={handleSelectMedia}
+                    onImportMediaFiles={handleImportMediaFiles}
+                    onRemoveMedia={handleRemoveMedia}
+                    styleConfig={styleConfig}
+                    onChangeStyleConfig={handleChangeStyle}
+                    presets={CAPTION_PRESETS}
+                    onApplyPreset={handleApplyPreset}
+                    audioTracks={audioTracks}
+                    activeAudioId={activeAudioId}
+                    onSelectAudio={setActiveAudioId}
+                    onImportAudioFiles={handleImportAudioFiles}
+                    onRemoveAudio={handleRemoveAudio}
+                  />
+                )}
+
+                {/* 4. Center Stage Canvas */}
+                <CenterStageCanvas
+                  currentTime={currentTime}
+                  totalDuration={effectiveDuration}
+                  isPlaying={isPlaying}
+                  onTogglePlay={() => setIsPlaying((p) => !p)}
+                  onSeek={(t) => setCurrentTime(t)}
+                  volume={volume}
+                  isMuted={isMuted}
+                  onVolumeChange={(v) => {
+                    setVolume(v);
+                    if (v > 0 && isMuted) setIsMuted(false);
+                  }}
+                  onToggleMute={() => setIsMuted((m) => !m)}
+                  aspectRatio={aspectRatio}
+                  onAspectRatioChange={setAspectRatio}
+                  zoomPercent={zoomPercent}
+                  onZoomChange={setZoomPercent}
+                  activeSegment={activeSegment}
+                  styleConfig={styleConfig}
+                  videoUrl={
+                    timelineVideoClips.length > 0
+                      ? activeTimelineVideo?.videoUrl
+                      : activeMedia?.videoUrl
+                  }
+                  videoTimeOffset={
+                    timelineVideoClips.length > 0 && activeTimelineVideo
+                      ? Math.max(
+                          0,
+                          (activeTimelineVideo.sourceOffset ?? 0) +
+                            (currentTime - activeTimelineVideo.start)
+                        )
+                      : undefined
+                  }
+                  onOpenMediaTab={() => setActiveRailTab('media')}
+                  isExpandedPreview={isExpandedPreview}
+                  onToggleExpandedPreview={() => setIsExpandedPreview((e) => !e)}
+                />
+              </div>
+
+              {/* 6. Bottom Multi-Track Timeline (240px height) */}
+              {!isExpandedPreview && (
+                <BottomTimeline
+                  segments={segments}
+                  selectedSegmentId={activeSegment?.id ?? selectedSegmentId}
+                  onSelectSegment={handleSelectSegment}
+                  onMoveSegment={handleMoveSegment}
+                  videoClips={timelineVideoClips}
+                  selectedVideoClipId={selectedVideoClipId}
+                  onSelectVideoClip={handleSelectVideoClip}
+                  onDropMediaToTimeline={handleDropMediaToTimeline}
+                  onMoveVideoClip={handleMoveVideoClip}
+                  audioClips={timelineAudioClips}
+                  selectedAudioClipId={selectedAudioClipId}
+                  onSelectAudioClip={handleSelectAudioClip}
+                  onDropAudioToTimeline={handleDropAudioToTimeline}
+                  onMoveAudioClip={handleMoveAudioClip}
+                  currentTime={currentTime}
+                  totalDuration={effectiveDuration}
+                  onSeek={(t) => setCurrentTime(t)}
+                  onSplitAtPlayhead={handleSplitAtPlayhead}
+                  onDeleteSelected={handleDeleteSelected}
+                  isPlaying={isPlaying}
+                />
+              )}
+            </div>
+
+            {/* 5. Right Inspector Panel (320px wide) */}
+            {!isExpandedPreview && (
+              <RightInspectorPanel
+                styleConfig={styleConfig}
+                presets={CAPTION_PRESETS}
+                onApplyPreset={handleApplyPreset}
+                onChangeStyle={handleChangeStyle}
+                onResetStyle={handleResetStyle}
+              />
+            )}
+          </>
         )}
       </div>
 
