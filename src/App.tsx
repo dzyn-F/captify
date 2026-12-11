@@ -26,6 +26,8 @@ import { RightInspectorPanel } from './components/RightInspectorPanel';
 import { BottomTimeline } from './components/BottomTimeline';
 import { ExportModal } from './components/ExportModal';
 import { SourceWorkspace } from './components/SourceWorkspace';
+import { ResizeHandle } from './components/ResizeHandle';
+import { useResizablePanels } from './utils/panelLayout';
 import { formatTimeMMSS } from './utils/timecode';
 import { resolveNonOverlappingStart } from './utils/timeline';
 import {
@@ -49,6 +51,17 @@ export default function App() {
   const [projectName, setProjectName] = useState('Untitled Project (9:16)');
   const [activeMode, setActiveMode] = useState<TopMode>('editor');
   const [activeRailTab, setActiveRailTab] = useState<RailTab>('transcripts');
+
+  const {
+    sizes: panelSizes,
+    bounds: panelBounds,
+    updateLeftWidth,
+    updateRightWidth,
+    updateTimelineHeight,
+    resetLeftWidth,
+    resetRightWidth,
+    resetTimelineHeight,
+  } = useResizablePanels(activeMode !== 'source');
 
   const [segments, setSegments] = useState<TranscriptSegment[]>([]);
   const [styleConfig, setStyleConfig] = useState<CaptionStyleConfig>(DEFAULT_STYLE_CONFIG);
@@ -1158,7 +1171,7 @@ export default function App() {
       />
 
       {/* Main Studio Body */}
-      <div className="flex-1 min-h-0 flex overflow-hidden">
+      <div className="flex-1 min-h-0 flex overflow-x-auto overflow-y-hidden studio-scroll">
         {activeMode === 'source' ? (
           <div className="flex-1 min-w-0 flex flex-col min-h-0 overflow-hidden">
             <SourceWorkspace
@@ -1182,6 +1195,27 @@ export default function App() {
                 );
                 handleDropMediaToTimeline(mediaId, nextDropTime, trim);
               }}
+              leftWidth={panelSizes.leftWidth}
+              rightWidth={panelSizes.rightWidth}
+              minLeft={panelBounds.minLeft}
+              maxLeft={panelBounds.maxLeft}
+              minRight={panelBounds.minRight}
+              maxRight={panelBounds.maxRight}
+              onResizeLeft={updateLeftWidth}
+              onResizeRight={updateRightWidth}
+              onResetLeft={resetLeftWidth}
+              onResetRight={resetRightWidth}
+            />
+
+            <ResizeHandle
+              orientation="horizontal"
+              currentSize={panelSizes.timelineHeight}
+              minSize={panelBounds.minTimeline}
+              maxSize={panelBounds.maxTimeline}
+              invertDelta
+              label="Resize bottom timeline"
+              onResize={updateTimelineHeight}
+              onReset={resetTimelineHeight}
             />
 
             <BottomTimeline
@@ -1205,6 +1239,7 @@ export default function App() {
               onSplitAtPlayhead={handleSplitAtPlayhead}
               onDeleteSelected={handleDeleteSelected}
               isPlaying={isPlaying}
+              height={panelSizes.timelineHeight}
             />
           </div>
         ) : (
@@ -1218,52 +1253,64 @@ export default function App() {
             {/* Center Workspace + Bottom Multi-Track Timeline */}
             <div className="flex-1 min-w-0 flex flex-col min-h-0 overflow-hidden">
               <div className="flex-1 min-h-0 flex overflow-hidden">
-                {/* 3. Left Workspace Panel (320px wide) */}
+                {/* 3. Left Workspace Panel (Resizable with screen limits) */}
                 {!isExpandedPreview && (
-                  <LeftWorkspacePanel
-                    activeTab={activeRailTab}
-                    segments={segments}
-                    activeSegmentId={activeSegment?.id ?? selectedSegmentId}
-                    searchQuery={searchQuery}
-                    onSearchChange={setSearchQuery}
-                    onSelectSegment={handleSelectSegment}
-                    onUpdateSegmentText={handleUpdateSegmentText}
-                    onAutoCaption={transcribe}
-                    isTranscribing={isTranscribing}
-                    transcribeStatus={transcribeStatus}
-                    transcribeProgress={transcribeProgress}
-                    transcribeError={transcribeError}
-                    srtDownloadUrl={srtDownloadUrl}
-                    srtFileName={srtFileName}
-                    onUploadCaptionFile={handleUploadCaptionFile}
-                    onAddManualCaption={handleAddManualCaption}
-                    onDeleteSegment={handleDeleteSegment}
-                    onClearSegments={() => {
-                      handleClearSegments();
-                      setTranscribeError(null);
-                      setTranscribeStatus(null);
-                      setTranscribeProgress(null);
-                      if (srtUrlRef.current) {
-                        URL.revokeObjectURL(srtUrlRef.current);
-                        srtUrlRef.current = null;
-                      }
-                      setSrtDownloadUrl(null);
-                    }}
-                    mediaClips={mediaClips}
-                    activeMediaId={activeMediaId}
-                    onSelectMedia={handleSelectMedia}
-                    onImportMediaFiles={handleImportMediaFiles}
-                    onRemoveMedia={handleRemoveMedia}
-                    styleConfig={styleConfig}
-                    onChangeStyleConfig={handleChangeStyle}
-                    presets={CAPTION_PRESETS}
-                    onApplyPreset={handleApplyPreset}
-                    audioTracks={audioTracks}
-                    activeAudioId={activeAudioId}
-                    onSelectAudio={setActiveAudioId}
-                    onImportAudioFiles={handleImportAudioFiles}
-                    onRemoveAudio={handleRemoveAudio}
-                  />
+                  <>
+                    <LeftWorkspacePanel
+                      activeTab={activeRailTab}
+                      segments={segments}
+                      activeSegmentId={activeSegment?.id ?? selectedSegmentId}
+                      searchQuery={searchQuery}
+                      onSearchChange={setSearchQuery}
+                      onSelectSegment={handleSelectSegment}
+                      onUpdateSegmentText={handleUpdateSegmentText}
+                      onAutoCaption={transcribe}
+                      isTranscribing={isTranscribing}
+                      transcribeStatus={transcribeStatus}
+                      transcribeProgress={transcribeProgress}
+                      transcribeError={transcribeError}
+                      srtDownloadUrl={srtDownloadUrl}
+                      srtFileName={srtFileName}
+                      onUploadCaptionFile={handleUploadCaptionFile}
+                      onAddManualCaption={handleAddManualCaption}
+                      onDeleteSegment={handleDeleteSegment}
+                      onClearSegments={() => {
+                        handleClearSegments();
+                        setTranscribeError(null);
+                        setTranscribeStatus(null);
+                        setTranscribeProgress(null);
+                        if (srtUrlRef.current) {
+                          URL.revokeObjectURL(srtUrlRef.current);
+                          srtUrlRef.current = null;
+                        }
+                        setSrtDownloadUrl(null);
+                      }}
+                      mediaClips={mediaClips}
+                      activeMediaId={activeMediaId}
+                      onSelectMedia={handleSelectMedia}
+                      onImportMediaFiles={handleImportMediaFiles}
+                      onRemoveMedia={handleRemoveMedia}
+                      styleConfig={styleConfig}
+                      onChangeStyleConfig={handleChangeStyle}
+                      presets={CAPTION_PRESETS}
+                      onApplyPreset={handleApplyPreset}
+                      audioTracks={audioTracks}
+                      activeAudioId={activeAudioId}
+                      onSelectAudio={setActiveAudioId}
+                      onImportAudioFiles={handleImportAudioFiles}
+                      onRemoveAudio={handleRemoveAudio}
+                      width={panelSizes.leftWidth}
+                    />
+                    <ResizeHandle
+                      orientation="vertical"
+                      currentSize={panelSizes.leftWidth}
+                      minSize={panelBounds.minLeft}
+                      maxSize={panelBounds.maxLeft}
+                      label="Resize workspace panel"
+                      onResize={updateLeftWidth}
+                      onReset={resetLeftWidth}
+                    />
+                  </>
                 )}
 
                 {/* 4. Center Stage Canvas */}
@@ -1306,42 +1353,68 @@ export default function App() {
                 />
               </div>
 
-              {/* 6. Bottom Multi-Track Timeline (240px height) */}
+              {/* 6. Bottom Multi-Track Timeline (Resizable with screen limits) */}
               {!isExpandedPreview && (
-                <BottomTimeline
-                  segments={segments}
-                  selectedSegmentId={activeSegment?.id ?? selectedSegmentId}
-                  onSelectSegment={handleSelectSegment}
-                  onMoveSegment={handleMoveSegment}
-                  videoClips={timelineVideoClips}
-                  selectedVideoClipId={selectedVideoClipId}
-                  onSelectVideoClip={handleSelectVideoClip}
-                  onDropMediaToTimeline={handleDropMediaToTimeline}
-                  onMoveVideoClip={handleMoveVideoClip}
-                  audioClips={timelineAudioClips}
-                  selectedAudioClipId={selectedAudioClipId}
-                  onSelectAudioClip={handleSelectAudioClip}
-                  onDropAudioToTimeline={handleDropAudioToTimeline}
-                  onMoveAudioClip={handleMoveAudioClip}
-                  currentTime={currentTime}
-                  totalDuration={effectiveDuration}
-                  onSeek={(t) => setCurrentTime(t)}
-                  onSplitAtPlayhead={handleSplitAtPlayhead}
-                  onDeleteSelected={handleDeleteSelected}
-                  isPlaying={isPlaying}
-                />
+                <>
+                  <ResizeHandle
+                    orientation="horizontal"
+                    currentSize={panelSizes.timelineHeight}
+                    minSize={panelBounds.minTimeline}
+                    maxSize={panelBounds.maxTimeline}
+                    invertDelta
+                    label="Resize bottom timeline"
+                    onResize={updateTimelineHeight}
+                    onReset={resetTimelineHeight}
+                  />
+                  <BottomTimeline
+                    segments={segments}
+                    selectedSegmentId={activeSegment?.id ?? selectedSegmentId}
+                    onSelectSegment={handleSelectSegment}
+                    onMoveSegment={handleMoveSegment}
+                    videoClips={timelineVideoClips}
+                    selectedVideoClipId={selectedVideoClipId}
+                    onSelectVideoClip={handleSelectVideoClip}
+                    onDropMediaToTimeline={handleDropMediaToTimeline}
+                    onMoveVideoClip={handleMoveVideoClip}
+                    audioClips={timelineAudioClips}
+                    selectedAudioClipId={selectedAudioClipId}
+                    onSelectAudioClip={handleSelectAudioClip}
+                    onDropAudioToTimeline={handleDropAudioToTimeline}
+                    onMoveAudioClip={handleMoveAudioClip}
+                    currentTime={currentTime}
+                    totalDuration={effectiveDuration}
+                    onSeek={(t) => setCurrentTime(t)}
+                    onSplitAtPlayhead={handleSplitAtPlayhead}
+                    onDeleteSelected={handleDeleteSelected}
+                    isPlaying={isPlaying}
+                    height={panelSizes.timelineHeight}
+                  />
+                </>
               )}
             </div>
 
-            {/* 5. Right Inspector Panel (320px wide) */}
+            {/* 5. Right Inspector Panel (Resizable with screen limits) */}
             {!isExpandedPreview && (
-              <RightInspectorPanel
-                styleConfig={styleConfig}
-                presets={CAPTION_PRESETS}
-                onApplyPreset={handleApplyPreset}
-                onChangeStyle={handleChangeStyle}
-                onResetStyle={handleResetStyle}
-              />
+              <>
+                <ResizeHandle
+                  orientation="vertical"
+                  currentSize={panelSizes.rightWidth}
+                  minSize={panelBounds.minRight}
+                  maxSize={panelBounds.maxRight}
+                  invertDelta
+                  label="Resize caption styling inspector"
+                  onResize={updateRightWidth}
+                  onReset={resetRightWidth}
+                />
+                <RightInspectorPanel
+                  styleConfig={styleConfig}
+                  presets={CAPTION_PRESETS}
+                  onApplyPreset={handleApplyPreset}
+                  onChangeStyle={handleChangeStyle}
+                  onResetStyle={handleResetStyle}
+                  width={panelSizes.rightWidth}
+                />
+              </>
             )}
           </>
         )}

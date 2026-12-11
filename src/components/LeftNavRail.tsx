@@ -30,7 +30,7 @@ export const LeftNavRail: React.FC<LeftNavRailProps> = ({
   return (
     <aside
       aria-label="Tool navigation"
-      className="w-[74px] shrink-0 bg-[#131722] border-r border-[#1E2433] flex flex-col items-center py-3 gap-1.5 select-none"
+      className="w-[74px] shrink-0 bg-[#131722] border-r border-[#1E2433] flex flex-col items-center py-3 gap-1.5 select-none overflow-y-auto studio-scroll"
     >
       {RAIL_ITEMS.map((item) => {
         const isActive = activeTab === item.id;

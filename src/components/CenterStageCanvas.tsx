@@ -67,8 +67,29 @@ export const CenterStageCanvas: React.FC<CenterStageCanvasProps> = ({
   onToggleExpandedPreview,
 }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const stageContainerRef = useRef<HTMLDivElement>(null);
+  const [stageBounds, setStageBounds] = useState<{ width: number; height: number }>({
+    width: 0,
+    height: 0,
+  });
   const [videoError, setVideoError] = useState<string | null>(null);
   const targetVideoTime = videoTimeOffset ?? currentTime;
+
+  useEffect(() => {
+    const el = stageContainerRef.current;
+    if (!el) return;
+    const updateSize = () => {
+      const rect = el.getBoundingClientRect();
+      setStageBounds({
+        width: Math.max(0, Math.floor(rect.width)),
+        height: Math.max(0, Math.floor(rect.height - 8)),
+      });
+    };
+    updateSize();
+    const observer = new ResizeObserver(updateSize);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     setVideoError(null);
@@ -104,6 +125,27 @@ export const CenterStageCanvas: React.FC<CenterStageCanvasProps> = ({
       : aspectRatio === '4:5'
       ? 'aspect-[4/5]'
       : 'aspect-square';
+
+  const ratioNumeric =
+    aspectRatio === '9:16' ? 9 / 16 : aspectRatio === '4:5' ? 4 / 5 : 1;
+
+  const fittedStageStyle = (() => {
+    const { width, height } = stageBounds;
+    if (width <= 0 || height <= 0) {
+      return { transform: `scale(${zoomPercent / 100})` };
+    }
+    let frameH = height;
+    let frameW = frameH * ratioNumeric;
+    if (frameW > width) {
+      frameW = width;
+      frameH = frameW / ratioNumeric;
+    }
+    return {
+      width: `${Math.floor(frameW)}px`,
+      height: `${Math.floor(frameH)}px`,
+      transform: `scale(${zoomPercent / 100})`,
+    };
+  })();
 
   // Compute active word index within the current segment for karaoke / word-highlight animation
   const words = activeSegment
@@ -154,12 +196,15 @@ export const CenterStageCanvas: React.FC<CenterStageCanvasProps> = ({
       className="flex-1 min-w-0 min-h-0 bg-[#0B0E14] flex flex-col items-center justify-between px-5 py-3 overflow-hidden relative"
     >
       {/* Video Frame Stage */}
-      <div className="flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden py-1">
+      <div
+        ref={stageContainerRef}
+        className="flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden py-1"
+      >
         <div
-          style={{
-            transform: `scale(${zoomPercent / 100})`,
-          }}
-          className={`relative h-full max-h-full ${aspectClass} rounded-xl overflow-hidden border border-[#1E2433] shadow-2xl bg-[#131722] transition-transform duration-200 flex flex-col justify-end`}
+          style={fittedStageStyle}
+          className={`relative ${
+            stageBounds.width > 0 ? '' : `h-full max-h-full ${aspectClass}`
+          } rounded-xl overflow-hidden border border-[#1E2433] shadow-2xl bg-[#131722] transition-transform duration-200 flex flex-col justify-end`}
         >
           {videoUrl ? (
             <>
@@ -333,7 +378,7 @@ export const CenterStageCanvas: React.FC<CenterStageCanvasProps> = ({
         </div>
 
         {/* Transport & Viewport Controls */}
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
           {/* Left: Play/Pause, Skip -5s/+5s, Volume */}
           <div className="flex items-center gap-1.5">
             <button

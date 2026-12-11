@@ -21,6 +21,7 @@ import {
   SourceTrimRange,
 } from '../types/editor';
 import { formatTimecode } from '../utils/timecode';
+import { ResizeHandle } from './ResizeHandle';
 
 interface SourceWorkspaceProps {
   mediaClips: MediaAssetItem[];
@@ -36,6 +37,16 @@ interface SourceWorkspaceProps {
     mediaId: string,
     trim: { sourceOffset: number; duration: number; label?: string }
   ) => void;
+  leftWidth: number;
+  rightWidth: number;
+  minLeft: number;
+  maxLeft: number;
+  minRight: number;
+  maxRight: number;
+  onResizeLeft: (width: number) => void;
+  onResizeRight: (width: number) => void;
+  onResetLeft: () => void;
+  onResetRight: () => void;
 }
 
 const MIN_TRIM_SECONDS = 0.3;
@@ -51,6 +62,16 @@ export const SourceWorkspace: React.FC<SourceWorkspaceProps> = ({
   onUpdateTrim,
   onUpdateCuts,
   onAddTrimmedClipToTimeline,
+  leftWidth,
+  rightWidth,
+  minLeft,
+  maxLeft,
+  minRight,
+  maxRight,
+  onResizeLeft,
+  onResizeRight,
+  onResetLeft,
+  onResetRight,
 }) => {
   const activeMedia =
     mediaClips.find((c) => c.id === activeMediaId) ?? mediaClips[0];
@@ -383,7 +404,8 @@ export const SourceWorkspace: React.FC<SourceWorkspaceProps> = ({
             onImportMediaFiles(Array.from(e.dataTransfer.files));
           }
         }}
-        className={`w-[320px] shrink-0 bg-[#131722] border-r border-[#1E2433] flex flex-col min-h-0 transition-colors ${
+        style={{ width: leftWidth }}
+        className={`shrink-0 min-w-0 overflow-hidden bg-[#131722] flex flex-col min-h-0 transition-colors ${
           isDraggingUpload ? 'ring-2 ring-inset ring-[#6366F1]' : ''
         }`}
       >
@@ -538,6 +560,16 @@ export const SourceWorkspace: React.FC<SourceWorkspaceProps> = ({
           )}
         </div>
       </aside>
+
+      <ResizeHandle
+        orientation="vertical"
+        currentSize={leftWidth}
+        minSize={minLeft}
+        maxSize={maxLeft}
+        label="Resize source videos panel"
+        onResize={onResizeLeft}
+        onReset={onResetLeft}
+      />
 
       {/* Center Stage: Source Monitor & Trim/Cut Controls */}
       <section
@@ -889,10 +921,22 @@ export const SourceWorkspace: React.FC<SourceWorkspaceProps> = ({
         </div>
       </section>
 
+      <ResizeHandle
+        orientation="vertical"
+        currentSize={rightWidth}
+        minSize={minRight}
+        maxSize={maxRight}
+        invertDelta
+        label="Resize trimmed clips panel"
+        onResize={onResizeRight}
+        onReset={onResetRight}
+      />
+
       {/* Right Sidebar: Draggable Trimmed & Cut Clips */}
       <aside
         aria-label="Trimmed Source Clips"
-        className="w-[320px] shrink-0 bg-[#131722] border-l border-[#1E2433] flex flex-col min-h-0"
+        style={{ width: rightWidth }}
+        className="shrink-0 min-w-0 overflow-hidden bg-[#131722] flex flex-col min-h-0"
       >
         <div className="px-4 py-3.5 border-b border-[#1E2433] flex items-center justify-between shrink-0">
           <h2 className="text-sm font-semibold text-white tracking-tight">

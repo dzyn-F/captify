@@ -23,6 +23,7 @@ interface RightInspectorPanelProps {
   onApplyPreset: (preset: CaptionPreset) => void;
   onChangeStyle: (patch: Partial<CaptionStyleConfig>) => void;
   onResetStyle: () => void;
+  width: number;
 }
 
 const clampPosition = (val: number) => Math.min(50, Math.max(-50, Math.round(val)));
@@ -33,6 +34,7 @@ export const RightInspectorPanel: React.FC<RightInspectorPanelProps> = ({
   onApplyPreset,
   onChangeStyle,
   onResetStyle,
+  width,
 }) => {
   const [posXDraft, setPosXDraft] = useState(String(styleConfig.positionX));
   const [posYDraft, setPosYDraft] = useState(String(styleConfig.positionY));
@@ -47,7 +49,8 @@ export const RightInspectorPanel: React.FC<RightInspectorPanelProps> = ({
   return (
     <aside
       aria-label="Caption Styling"
-      className="w-[320px] shrink-0 bg-[#131722] border-l border-[#1E2433] flex flex-col min-h-0"
+      style={{ width }}
+      className="shrink-0 min-w-0 overflow-hidden bg-[#131722] flex flex-col min-h-0"
     >
       {/* Inspector Header */}
       <div className="px-4 py-3.5 border-b border-[#1E2433] flex items-center justify-between shrink-0">
@@ -129,7 +132,7 @@ export const RightInspectorPanel: React.FC<RightInspectorPanelProps> = ({
           </span>
 
           {/* Font Selector + Size Input */}
-          <div className="grid grid-cols-[1fr_94px] gap-2">
+          <div className="grid grid-cols-[minmax(0,1fr)_84px] gap-2">
             <select
               value={styleConfig.fontFamily}
               onChange={(e) => onChangeStyle({ fontFamily: e.target.value })}
@@ -188,7 +191,7 @@ export const RightInspectorPanel: React.FC<RightInspectorPanelProps> = ({
           </div>
 
           {/* Formatting & Alignment Row */}
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
             {/* Case & Underline */}
             <div className="flex items-center gap-1 p-1 rounded-lg bg-[#0B0E14] border border-[#1E2433]">
               <button

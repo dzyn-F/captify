@@ -77,6 +77,7 @@ interface LeftWorkspacePanelProps {
   onSelectAudio: (id: string) => void;
   onImportAudioFiles: (files: File[]) => void;
   onRemoveAudio: (id: string) => void;
+  width: number;
 }
 
 const ANIMATION_CARDS: {
@@ -139,6 +140,7 @@ export const LeftWorkspacePanel: React.FC<LeftWorkspacePanelProps> = ({
   onSelectAudio,
   onImportAudioFiles,
   onRemoveAudio,
+  width,
 }) => {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [isDraggingMedia, setIsDraggingMedia] = useState(false);
@@ -287,7 +289,8 @@ export const LeftWorkspacePanel: React.FC<LeftWorkspacePanelProps> = ({
             onImportMediaFiles(Array.from(e.dataTransfer.files));
           }
         }}
-        className={`w-[320px] shrink-0 bg-[#131722] border-r border-[#1E2433] flex flex-col min-h-0 transition-colors ${
+        style={{ width }}
+        className={`shrink-0 min-w-0 overflow-hidden bg-[#131722] flex flex-col min-h-0 transition-colors ${
           isDraggingMedia ? 'ring-2 ring-inset ring-[#6366F1]' : ''
         }`}
       >
@@ -347,7 +350,10 @@ export const LeftWorkspacePanel: React.FC<LeftWorkspacePanelProps> = ({
 
   if (activeTab === 'animations') {
     return (
-      <section className="w-[320px] shrink-0 bg-[#131722] border-r border-[#1E2433] flex flex-col min-h-0">
+      <section
+        style={{ width }}
+        className="shrink-0 min-w-0 overflow-hidden bg-[#131722] flex flex-col min-h-0"
+      >
         <div className="px-4 py-3.5 border-b border-[#1E2433] flex items-center justify-between">
           <h2 className="text-sm font-semibold text-white">Caption Animations</h2>
           <Sparkles className="w-4 h-4 text-[#FBBF24]" />
@@ -419,7 +425,8 @@ export const LeftWorkspacePanel: React.FC<LeftWorkspacePanelProps> = ({
     return (
       <section
         aria-label="Caption Style"
-        className="w-[320px] shrink-0 bg-[#131722] border-r border-[#1E2433] flex flex-col min-h-0"
+        style={{ width }}
+        className="shrink-0 min-w-0 overflow-hidden bg-[#131722] flex flex-col min-h-0"
       >
         <div className="px-4 py-3.5 border-b border-[#1E2433] flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
@@ -572,7 +579,7 @@ export const LeftWorkspacePanel: React.FC<LeftWorkspacePanelProps> = ({
                       onClick={() =>
                         onChangeStyleConfig({ linesPerCaption: lineOpt })
                       }
-                      className={`py-2 px-2 rounded-lg border flex flex-col items-center gap-1.5 transition-colors disabled:opacity-40 disabled:pointer-events-none ${
+                      className={`py-2 px-1 rounded-lg border flex flex-col items-center gap-1.5 transition-colors disabled:opacity-40 disabled:pointer-events-none min-w-0 ${
                         active
                           ? 'bg-[#1E2433] border-[#6366F1] text-white'
                           : 'bg-[#131722] border-[#1E2433] text-slate-400 hover:border-[#2E374D] hover:text-slate-200'
@@ -588,7 +595,7 @@ export const LeftWorkspacePanel: React.FC<LeftWorkspacePanelProps> = ({
                           />
                         ))}
                       </div>
-                      <span className="text-[11px] font-medium">
+                      <span className="text-[10px] font-medium whitespace-nowrap truncate max-w-full">
                         {lineOpt} {lineOpt === 1 ? 'Line' : 'Lines'}
                       </span>
                     </button>
@@ -700,7 +707,10 @@ export const LeftWorkspacePanel: React.FC<LeftWorkspacePanelProps> = ({
 
   if (activeTab === 'presets') {
     return (
-      <section className="w-[320px] shrink-0 bg-[#131722] border-r border-[#1E2433] flex flex-col min-h-0">
+      <section
+        style={{ width }}
+        className="shrink-0 min-w-0 overflow-hidden bg-[#131722] flex flex-col min-h-0"
+      >
         <div className="px-4 py-3.5 border-b border-[#1E2433] flex items-center justify-between">
           <h2 className="text-sm font-semibold text-white">Style Presets</h2>
           <Layers className="w-4 h-4 text-[#6366F1]" />
@@ -764,7 +774,8 @@ export const LeftWorkspacePanel: React.FC<LeftWorkspacePanelProps> = ({
             onImportAudioFiles(Array.from(e.dataTransfer.files));
           }
         }}
-        className={`w-[320px] shrink-0 bg-[#131722] border-r border-[#1E2433] flex flex-col min-h-0 transition-colors ${
+        style={{ width }}
+        className={`shrink-0 min-w-0 overflow-hidden bg-[#131722] flex flex-col min-h-0 transition-colors ${
           isDraggingAudio ? 'ring-2 ring-inset ring-[#6366F1]' : ''
         }`}
       >
@@ -922,11 +933,12 @@ export const LeftWorkspacePanel: React.FC<LeftWorkspacePanelProps> = ({
     setManualStart('');
   };
 
-  // Default: Overhauled Transcript Panel (320px wide)
+  // Default: Overhauled Transcript Panel (Resizable)
   return (
     <section
       aria-label="Transcript"
-      className="w-[320px] shrink-0 bg-[#131722] border-r border-[#1E2433] flex flex-col min-h-0"
+      style={{ width }}
+      className="shrink-0 min-w-0 overflow-hidden bg-[#131722] flex flex-col min-h-0"
     >
       {/* Header */}
       <div className="px-4 py-3.5 border-b border-[#1E2433] flex items-center justify-between shrink-0">

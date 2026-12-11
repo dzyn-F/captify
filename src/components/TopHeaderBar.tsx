@@ -68,21 +68,21 @@ export const TopHeaderBar: React.FC<TopHeaderBarProps> = ({
   ];
 
   return (
-    <header className="h-14 shrink-0 bg-[#131722] border-b border-[#1E2433] px-4 flex items-center justify-between gap-4">
+    <header className="h-14 shrink-0 bg-[#131722] border-b border-[#1E2433] px-3 sm:px-4 flex items-center justify-between gap-2 sm:gap-4 overflow-hidden">
       {/* Left Zone: Logo, Editable Filename, Status Badge & Undo/Redo */}
-      <div className="flex items-center gap-4 min-w-0">
-        <div className="flex items-center gap-2.5 shrink-0">
+      <div className="flex items-center gap-2 sm:gap-3.5 min-w-0 flex-1">
+        <div className="flex items-center gap-2 shrink-0">
           <div className="w-8 h-8 rounded-lg bg-[#6366F1] flex items-center justify-center shadow-sm">
             <Film className="w-4 h-4 text-white" />
           </div>
-          <span className="text-base font-bold tracking-tight text-white whitespace-nowrap">
+          <span className="hidden sm:inline text-base font-bold tracking-tight text-white whitespace-nowrap">
             Captify
           </span>
         </div>
 
-        <div className="h-5 w-px bg-[#1E2433] shrink-0" />
+        <div className="h-5 w-px bg-[#1E2433] shrink-0 hidden sm:block" />
 
-        <div className="flex items-center gap-2.5 min-w-0">
+        <div className="flex items-center gap-2 min-w-0">
           {isEditingName ? (
             <input
               ref={inputRef}
@@ -98,29 +98,29 @@ export const TopHeaderBar: React.FC<TopHeaderBarProps> = ({
                 }
               }}
               aria-label="Project filename"
-              className="bg-[#0B0E14] border border-[#6366F1] rounded-md px-2.5 py-1 text-xs font-medium text-slate-100 outline-none w-56 font-mono-tabular"
+              className="bg-[#0B0E14] border border-[#6366F1] rounded-md px-2 py-1 text-xs font-medium text-slate-100 outline-none w-32 sm:w-44 lg:w-56 font-mono-tabular"
             />
           ) : (
             <button
               type="button"
               onClick={() => setIsEditingName(true)}
               title="Click to rename project"
-              className="group flex items-center gap-1.5 px-2 py-1 rounded-md hover:bg-[#1E2433]/70 transition-colors min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6366F1]"
+              className="group flex items-center gap-1.5 px-1.5 sm:px-2 py-1 rounded-md hover:bg-[#1E2433]/70 transition-colors min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6366F1]"
             >
-              <span className="text-xs font-medium text-slate-200 truncate max-w-[210px]">
+              <span className="text-xs font-medium text-slate-200 truncate max-w-[90px] sm:max-w-[140px] lg:max-w-[210px]">
                 {projectName}
               </span>
               <Pencil className="w-3 h-3 text-slate-500 opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
             </button>
           )}
 
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#1E2433] border border-[#2B3347] text-[11px] font-medium text-emerald-400 whitespace-nowrap shrink-0">
+          <span className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#1E2433] border border-[#2B3347] text-[11px] font-medium text-emerald-400 whitespace-nowrap shrink-0">
             <CheckCircle2 className="w-3 h-3 shrink-0" />
             {statusLabel}
           </span>
         </div>
 
-        <div className="hidden lg:flex items-center gap-1 ml-1 shrink-0">
+        <div className="flex items-center gap-0.5 sm:gap-1 ml-0.5 shrink-0">
           <button
             type="button"
             onClick={onUndo}
@@ -156,7 +156,7 @@ export const TopHeaderBar: React.FC<TopHeaderBarProps> = ({
               key={mode.id}
               type="button"
               onClick={() => onModeChange(mode.id)}
-              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6366F1] ${
+              className={`flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6366F1] ${
                 isActive
                   ? 'bg-[#1E2433] text-white shadow-sm'
                   : 'text-slate-400 hover:text-slate-200'
@@ -170,14 +170,15 @@ export const TopHeaderBar: React.FC<TopHeaderBarProps> = ({
       </nav>
 
       {/* Right Zone: Primary Accent Export Button + Profile Monogram */}
-      <div className="flex items-center gap-3 shrink-0">
+      <div className="flex items-center gap-2 sm:gap-3 shrink-0">
         <button
           type="button"
           onClick={onExportClick}
-          className="flex items-center gap-2 px-4 py-2 rounded-lg bg-[#6366F1] hover:bg-[#5558E6] active:bg-[#4F46E5] text-xs font-semibold text-white whitespace-nowrap shrink-0 transition-colors shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FBBF24]"
+          className="flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-2 rounded-lg bg-[#6366F1] hover:bg-[#5558E6] active:bg-[#4F46E5] text-xs font-semibold text-white whitespace-nowrap shrink-0 transition-colors shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FBBF24]"
         >
           <Download className="w-3.5 h-3.5" />
-          <span>Export Video</span>
+          <span className="hidden sm:inline">Export Video</span>
+          <span className="sm:hidden">Export</span>
         </button>
 
         <div

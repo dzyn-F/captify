@@ -47,6 +47,7 @@ interface BottomTimelineProps {
   onSplitAtPlayhead: () => void;
   onDeleteSelected: () => void;
   isPlaying: boolean;
+  height: number;
 }
 
 const WAVEFORM_BARS = [
@@ -83,6 +84,7 @@ export const BottomTimeline: React.FC<BottomTimelineProps> = ({
   onSplitAtPlayhead,
   onDeleteSelected,
   isPlaying,
+  height,
 }) => {
   const [timelineZoom, setTimelineZoom] = useState<number>(100);
   const [snapEnabled, setSnapEnabled] = useState<boolean>(true);
@@ -272,12 +274,13 @@ export const BottomTimeline: React.FC<BottomTimelineProps> = ({
   return (
     <section
       aria-label="Multi-Track Timeline"
-      className="h-[240px] shrink-0 bg-[#131722] border-t border-[#1E2433] flex flex-col min-h-0 select-none"
+      style={{ height }}
+      className="shrink-0 bg-[#131722] flex flex-col min-h-0 select-none overflow-hidden"
     >
       {/* Top Timeline Toolbar */}
-      <div className="h-10 shrink-0 px-3 border-b border-[#1E2433] flex items-center justify-between gap-4">
+      <div className="min-h-10 shrink-0 px-3 py-1 border-b border-[#1E2433] flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
         {/* Left: Split, Delete, Snap, Zoom */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
           <div className="flex items-center gap-1 pr-2 border-r border-[#1E2433]">
             <button
               type="button"
@@ -382,7 +385,7 @@ export const BottomTimeline: React.FC<BottomTimelineProps> = ({
       {/* Ruler + 3 Horizontal Track Rows */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
         {/* Left Track Headers Column */}
-        <div className="w-[132px] shrink-0 bg-[#131722] border-r border-[#1E2433] flex flex-col">
+        <div className="w-[116px] sm:w-[132px] shrink-0 bg-[#131722] border-r border-[#1E2433] flex flex-col">
           {/* Ruler Spacer */}
           <div className="h-7 shrink-0 border-b border-[#1E2433] px-3 flex items-center">
             <span className="text-[10px] font-mono-tabular text-slate-500">
@@ -529,7 +532,7 @@ export const BottomTimeline: React.FC<BottomTimelineProps> = ({
                         left: `calc(${leftPct}% + 2px)`,
                         width: `calc(${widthPct}% - 4px)`,
                       }}
-                      className={`absolute top-1.5 bottom-1.5 rounded-lg px-2 py-1 text-left overflow-hidden border transition-colors flex flex-col justify-between ${
+                      className={`absolute top-1 bottom-1 rounded-lg px-2 py-0.5 text-left overflow-hidden border transition-colors flex flex-col justify-between ${
                         isDraggingThis
                           ? 'z-10 cursor-grabbing bg-[#FBBF24]/25 border-[#FBBF24] ring-1 ring-[#FBBF24] shadow-lg'
                           : isSelected
@@ -609,7 +612,7 @@ export const BottomTimeline: React.FC<BottomTimelineProps> = ({
                         left: `calc(${leftPct}% + 2px)`,
                         width: `calc(${widthPct}% - 4px)`,
                       }}
-                      className={`absolute top-1.5 bottom-1.5 rounded-lg border overflow-hidden text-left transition-colors flex items-center ${
+                      className={`absolute top-1 bottom-1 rounded-lg border overflow-hidden text-left transition-colors flex items-center ${
                         isDraggingThis
                           ? 'z-10 cursor-grabbing border-[#818CF8] ring-2 ring-[#6366F1] bg-[#1E2433] shadow-lg'
                           : isSelected
@@ -691,7 +694,7 @@ export const BottomTimeline: React.FC<BottomTimelineProps> = ({
                         left: `calc(${leftPct}% + 2px)`,
                         width: `calc(${widthPct}% - 4px)`,
                       }}
-                      className={`absolute top-1.5 bottom-1.5 rounded-lg border px-2 py-1 overflow-hidden text-left transition-colors flex flex-col justify-between ${
+                      className={`absolute top-1 bottom-1 rounded-lg border px-2 py-0.5 overflow-hidden text-left transition-colors flex flex-col justify-between ${
                         isDraggingThis
                           ? 'z-10 cursor-grabbing border-[#818CF8] ring-2 ring-[#6366F1] bg-[#1E2433] shadow-lg'
                           : isSelected
