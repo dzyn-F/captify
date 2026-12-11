@@ -18,11 +18,17 @@ interface WebGpuCapability {
   supportsFp16: boolean;
 }
 
+interface TimelineAudioRange {
+  start: number;
+  end: number;
+}
+
 interface TranscribeRequestMessage {
   type: 'transcribe';
   requestId: string;
   audio: Float32Array;
   language?: string;
+  activeRanges?: TimelineAudioRange[];
 }
 
 interface ProgressPayload {
@@ -34,6 +40,8 @@ interface ProgressPayload {
 interface AudioSegment {
   startSample: number;
   endSample: number;
+  rangeStartSec: number;
+  rangeEndSec: number;
 }
 
 const workerScope = globalThis as unknown as {
@@ -163,24 +171,27 @@ async function getTranscriber(
   return { transcriber, device: targetDevice };
 }
 
-/**
- * Splits long audio at natural quiet pauses into <= 24-second segments and skips
- * extended pure-silence regions so Whisper stays within its native 30s context
- * window without cross-chunk stride corruption or silence hallucinations.
- */
-function segmentAudioForWhisper(audio: Float32Array): AudioSegment[] {
-  const totalSamples = audio.length;
+function segmentSingleSpan(
+  audio: Float32Array,
+  spanStartSample: number,
+  spanEndSample: number,
+  rangeStartSec: number,
+  rangeEndSec: number
+): AudioSegment[] {
+  const spanLength = Math.max(0, spanEndSample - spanStartSample);
+  if (spanLength < SAMPLE_RATE * 0.2) return [];
+
   const maxSegmentSamples = 24 * SAMPLE_RATE;
   const minSplitSamples = 12 * SAMPLE_RATE;
 
-  // Compute 100ms frame RMS energies
+  // Compute 100ms frame RMS energies inside this span
   const frameSize = Math.floor(SAMPLE_RATE * 0.1); // 1600 samples = 100ms
-  const numFrames = Math.max(1, Math.ceil(totalSamples / frameSize));
+  const numFrames = Math.max(1, Math.ceil(spanLength / frameSize));
   const frameRms = new Float32Array(numFrames);
 
   for (let f = 0; f < numFrames; f++) {
-    const start = f * frameSize;
-    const end = Math.min(totalSamples, start + frameSize);
+    const start = spanStartSample + f * frameSize;
+    const end = Math.min(spanEndSample, start + frameSize);
     let sumSq = 0;
     for (let i = start; i < end; i++) {
       const v = audio[i];
@@ -230,20 +241,23 @@ function segmentAudioForWhisper(audio: Float32Array): AudioSegment[] {
     rawWindows.push({ startFrame: activeStart, endFrame });
   }
 
-  // Fallback to entire audio if continuous uniform audio fell below adaptive gate
+  // Fallback to entire span if continuous uniform audio fell below adaptive gate
   if (rawWindows.length === 0) {
     rawWindows.push({ startFrame: 0, endFrame: numFrames });
   }
 
-  // Merge overlapping padded windows
-  const mergedWindows: AudioSegment[] = [];
+  // Merge overlapping padded windows clamped to [spanStartSample, spanEndSample]
+  const mergedWindows: Array<{ startSample: number; endSample: number }> = [];
   for (const w of rawWindows) {
-    const startSample = Math.max(0, (w.startFrame - padFrames) * frameSize);
-    const endSample = Math.min(
-      totalSamples,
-      (w.endFrame + padFrames) * frameSize
+    const startSample = Math.max(
+      spanStartSample,
+      spanStartSample + (w.startFrame - padFrames) * frameSize
     );
-    if (endSample - startSample < SAMPLE_RATE * 0.35) continue;
+    const endSample = Math.min(
+      spanEndSample,
+      spanStartSample + (w.endFrame + padFrames) * frameSize
+    );
+    if (endSample - startSample < SAMPLE_RATE * 0.25) continue;
 
     const prev = mergedWindows[mergedWindows.length - 1];
     if (prev && startSample <= prev.endSample + SAMPLE_RATE * 0.6) {
@@ -254,7 +268,7 @@ function segmentAudioForWhisper(audio: Float32Array): AudioSegment[] {
   }
 
   if (mergedWindows.length === 0) {
-    mergedWindows.push({ startSample: 0, endSample: totalSamples });
+    mergedWindows.push({ startSample: spanStartSample, endSample: spanEndSample });
   }
 
   // Subdivide any window longer than 24s at the quietest local pause in [12s, 24s]
@@ -265,10 +279,13 @@ function segmentAudioForWhisper(audio: Float32Array): AudioSegment[] {
       const searchStartSample = cursor + minSplitSamples;
       const searchEndSample = Math.min(win.endSample, cursor + maxSegmentSamples);
 
-      const startFrameIdx = Math.floor(searchStartSample / frameSize);
+      const startFrameIdx = Math.max(
+        0,
+        Math.floor((searchStartSample - spanStartSample) / frameSize)
+      );
       const endFrameIdx = Math.min(
         numFrames - 1,
-        Math.floor(searchEndSample / frameSize)
+        Math.floor((searchEndSample - spanStartSample) / frameSize)
       );
 
       let quietestFrame = endFrameIdx;
@@ -287,30 +304,88 @@ function segmentAudioForWhisper(audio: Float32Array): AudioSegment[] {
 
       const splitSample = Math.min(
         win.endSample,
-        Math.max(searchStartSample, (quietestFrame + 1) * frameSize)
+        Math.max(
+          searchStartSample,
+          spanStartSample + (quietestFrame + 1) * frameSize
+        )
       );
-      finalSegments.push({ startSample: cursor, endSample: splitSample });
+      finalSegments.push({
+        startSample: cursor,
+        endSample: splitSample,
+        rangeStartSec,
+        rangeEndSec,
+      });
       cursor = splitSample;
     }
 
-    if (win.endSample - cursor >= SAMPLE_RATE * 0.35) {
-      finalSegments.push({ startSample: cursor, endSample: win.endSample });
+    if (win.endSample - cursor >= SAMPLE_RATE * 0.25) {
+      finalSegments.push({
+        startSample: cursor,
+        endSample: win.endSample,
+        rangeStartSec,
+        rangeEndSec,
+      });
     }
   }
 
   return finalSegments;
 }
 
+/**
+ * Splits long audio at natural quiet pauses into <= 24-second segments and skips
+ * extended pure-silence regions so Whisper stays within its native 30s context
+ * window without cross-chunk stride corruption or silence hallucinations.
+ */
+function segmentAudioForWhisper(
+  audio: Float32Array,
+  activeRanges?: TimelineAudioRange[]
+): AudioSegment[] {
+  if (!activeRanges || activeRanges.length === 0) {
+    return segmentSingleSpan(
+      audio,
+      0,
+      audio.length,
+      0,
+      audio.length / SAMPLE_RATE
+    );
+  }
+
+  const allSegments: AudioSegment[] = [];
+  for (const range of activeRanges) {
+    const startSample = Math.max(
+      0,
+      Math.min(audio.length, Math.floor(range.start * SAMPLE_RATE))
+    );
+    const endSample = Math.max(
+      startSample,
+      Math.min(audio.length, Math.ceil(range.end * SAMPLE_RATE))
+    );
+    if (endSample - startSample < SAMPLE_RATE * 0.2) continue;
+
+    const spanSegments = segmentSingleSpan(
+      audio,
+      startSample,
+      endSample,
+      range.start,
+      range.end
+    );
+    allSegments.push(...spanSegments);
+  }
+
+  return allSegments;
+}
+
 async function runTranscription(
   transcriber: AutomaticSpeechRecognitionPipeline,
   audio: Float32Array,
   language: string | undefined,
-  requestId: string
+  requestId: string,
+  activeRanges?: TimelineAudioRange[]
 ): Promise<{
   text: string;
   chunks: Array<{ text: string; timestamp: [number | null, number | null] }>;
 }> {
-  const segments = segmentAudioForWhisper(audio);
+  const segments = segmentAudioForWhisper(audio, activeRanges);
   const combinedChunks: Array<{
     text: string;
     timestamp: [number | null, number | null];
@@ -331,8 +406,8 @@ async function runTranscription(
       progress: pct,
       message:
         segments.length > 1
-          ? `Transcribing segment ${i + 1} of ${segments.length}...`
-          : 'Transcribing speech...',
+          ? `Transcribing clip ${i + 1} of ${segments.length}...`
+          : 'Transcribing timeline speech...',
     });
 
     const result = (await transcriber(segAudio, {
@@ -379,13 +454,23 @@ async function runTranscription(
             ? Math.max(clampedStart, Math.min(segDurationSec, localEnd))
             : null;
 
+        const globalStart = Math.max(
+          seg.rangeStartSec,
+          Math.min(seg.rangeEndSec - 0.05, segOffsetSec + clampedStart)
+        );
+        const globalEnd =
+          clampedEnd !== null
+            ? Math.max(
+                globalStart,
+                Math.min(seg.rangeEndSec, segOffsetSec + clampedEnd)
+              )
+            : null;
+
         combinedChunks.push({
           text: cleanText,
           timestamp: [
-            Number((segOffsetSec + clampedStart).toFixed(2)),
-            clampedEnd !== null
-              ? Number((segOffsetSec + clampedEnd).toFixed(2))
-              : null,
+            Number(globalStart.toFixed(2)),
+            globalEnd !== null ? Number(globalEnd.toFixed(2)) : null,
           ],
         });
       }
@@ -393,8 +478,10 @@ async function runTranscription(
       combinedChunks.push({
         text: rawText,
         timestamp: [
-          Number(segOffsetSec.toFixed(2)),
-          Number((segOffsetSec + segDurationSec).toFixed(2)),
+          Number(Math.max(seg.rangeStartSec, segOffsetSec).toFixed(2)),
+          Number(
+            Math.min(seg.rangeEndSec, segOffsetSec + segDurationSec).toFixed(2)
+          ),
         ],
       });
     }
@@ -410,7 +497,7 @@ workerScope.addEventListener('message', async (event) => {
   const msg = event.data;
   if (!msg || msg.type !== 'transcribe') return;
 
-  const { requestId, audio, language } = msg;
+  const { requestId, audio, language, activeRanges } = msg;
 
   try {
     let loaded: {
@@ -448,7 +535,8 @@ workerScope.addEventListener('message', async (event) => {
         loaded.transcriber,
         audio,
         language,
-        requestId
+        requestId,
+        activeRanges
       );
     } catch (inferErr) {
       // Fall back to WASM if WebGPU fails mid-inference
@@ -460,7 +548,8 @@ workerScope.addEventListener('message', async (event) => {
           loaded.transcriber,
           audio,
           language,
-          requestId
+          requestId,
+          activeRanges
         );
       } else {
         throw inferErr;

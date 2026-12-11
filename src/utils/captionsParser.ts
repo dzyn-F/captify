@@ -180,6 +180,41 @@ function collapseRepeatedClauses(rawText: string): string {
   return cleaned;
 }
 
+export interface TimelineCaptionRange {
+  start: number;
+  end: number;
+}
+
+function findTimelineRangeIndex(
+  start: number,
+  end: number,
+  ranges?: TimelineCaptionRange[]
+): number {
+  if (!ranges || ranges.length === 0) return 0;
+  const mid = (start + Math.max(start, end)) / 2;
+  for (let i = 0; i < ranges.length; i++) {
+    if (mid >= ranges[i].start - 0.04 && mid <= ranges[i].end + 0.04) {
+      return i;
+    }
+  }
+  // Fallback to nearest range
+  let bestIdx = 0;
+  let bestDist = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < ranges.length; i++) {
+    const dist =
+      mid < ranges[i].start
+        ? ranges[i].start - mid
+        : mid > ranges[i].end
+        ? mid - ranges[i].end
+        : 0;
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
+
 /**
  * Groups word-level `{ text, timestamp: [start, end] }` tokens into short
  * 2-to-4-word caption cues with non-overlapping, strictly increasing timestamps.
@@ -187,9 +222,15 @@ function collapseRepeatedClauses(rawText: string): string {
 export function groupWordsIntoCaptions(
   wordChunks: WhisperChunk[],
   maxWords = 3,
-  maxDuration = 1.8
+  maxDuration = 1.8,
+  activeRanges?: TimelineCaptionRange[]
 ): GroupedCaptionCue[] {
-  const normalizedWords: Array<{ text: string; start: number; end: number }> = [];
+  const normalizedWords: Array<{
+    text: string;
+    start: number;
+    end: number;
+    rangeIdx: number;
+  }> = [];
   let lastValidEnd = 0;
 
   for (const raw of wordChunks) {
@@ -217,14 +258,38 @@ export function groupWordsIntoCaptions(
       continue;
     }
 
-    normalizedWords.push({ text: cleaned, start, end });
-    lastValidEnd = Math.max(lastValidEnd, end);
+    const rangeIdx = findTimelineRangeIndex(start, end, activeRanges);
+    const range = activeRanges?.[rangeIdx];
+    const clampedStart = range
+      ? Math.max(range.start, Math.min(range.end - 0.05, start))
+      : start;
+    const clampedEnd = range
+      ? Math.max(clampedStart, Math.min(range.end, end))
+      : end;
+
+    normalizedWords.push({
+      text: cleaned,
+      start: clampedStart,
+      end: clampedEnd,
+      rangeIdx,
+    });
+    lastValidEnd = Math.max(lastValidEnd, clampedEnd);
   }
 
   if (normalizedWords.length === 0) return [];
 
-  const rawCues: Array<{ words: string[]; start: number; end: number }> = [];
-  let currentCue: { words: string[]; start: number; end: number } | null = null;
+  const rawCues: Array<{
+    words: string[];
+    start: number;
+    end: number;
+    rangeIdx: number;
+  }> = [];
+  let currentCue: {
+    words: string[];
+    start: number;
+    end: number;
+    rangeIdx: number;
+  } | null = null;
 
   for (const word of normalizedWords) {
     const wordCount = word.text.split(/\s+/).filter(Boolean).length;
@@ -235,6 +300,7 @@ export function groupWordsIntoCaptions(
         words: [word.text],
         start: word.start,
         end: wordEnd,
+        rangeIdx: word.rangeIdx,
       };
     } else {
       const currentWordCount = currentCue.words
@@ -243,8 +309,10 @@ export function groupWordsIntoCaptions(
         .filter(Boolean).length;
       const pauseGap = word.start - currentCue.end;
       const candidateDuration = wordEnd - currentCue.start;
+      const crossedCutBoundary = word.rangeIdx !== currentCue.rangeIdx;
 
       const shouldStartNewCue =
+        crossedCutBoundary ||
         currentWordCount >= maxWords ||
         currentWordCount + wordCount > maxWords ||
         candidateDuration > maxDuration ||
@@ -256,6 +324,7 @@ export function groupWordsIntoCaptions(
           words: [word.text],
           start: word.start,
           end: wordEnd,
+          rangeIdx: word.rangeIdx,
         };
       } else {
         currentCue.words.push(word.text);
@@ -274,7 +343,7 @@ export function groupWordsIntoCaptions(
     rawCues.push(currentCue);
   }
 
-  // Sanitize grouped cues: strictly increasing, non-overlapping, clamped to next cue's start
+  // Sanitize grouped cues: strictly increasing, non-overlapping, clamped to next cue's start & clip range
   const grouped: GroupedCaptionCue[] = [];
   let prevEnd = 0;
   let lastNorm = '';
@@ -290,7 +359,13 @@ export function groupWordsIntoCaptions(
       continue;
     }
 
-    const start = Number(Math.max(prevEnd, cue.start).toFixed(2));
+    const range = activeRanges?.[cue.rangeIdx];
+    const rangeStart = range ? range.start : 0;
+    const rangeEnd = range ? range.end : Number.POSITIVE_INFINITY;
+
+    const start = Number(Math.max(prevEnd, rangeStart, cue.start).toFixed(2));
+    if (start >= rangeEnd - 0.04) continue;
+
     const nextStartRaw = rawCues[i + 1]?.start;
     const hasValidNextStart =
       typeof nextStartRaw === 'number' &&
@@ -306,13 +381,16 @@ export function groupWordsIntoCaptions(
     if (hasValidNextStart) {
       end = Math.min(end, nextStartRaw);
     }
+    end = Math.min(end, rangeEnd);
 
-    // Always guarantee end is strictly greater than start without overlapping nextStartRaw
-    const minEnd = hasValidNextStart
-      ? Math.min(nextStartRaw, start + 0.18)
-      : start + 0.18;
+    // Always guarantee end is strictly greater than start without overlapping nextStartRaw or rangeEnd
+    const maxCap = Math.min(
+      hasValidNextStart ? nextStartRaw : Number.POSITIVE_INFINITY,
+      rangeEnd
+    );
+    const minEnd = Math.min(maxCap, start + 0.18);
     const safeEnd = Number(
-      Math.max(start + 0.05, Math.max(minEnd, end)).toFixed(2)
+      Math.min(maxCap, Math.max(start + 0.05, Math.max(minEnd, end))).toFixed(2)
     );
 
     if (safeEnd <= start) continue;
@@ -333,7 +411,8 @@ export function buildSrtFromChunks(
   chunks: WhisperChunk[],
   fallbackText?: string,
   audioDuration?: number,
-  maxWords = 3
+  maxWords = 3,
+  activeRanges?: TimelineCaptionRange[]
 ): { srtText: string; segments: TranscriptSegment[] } {
   const safeMaxWords = Math.min(8, Math.max(1, Math.round(maxWords)));
   const scaledMaxDuration = Number(
@@ -346,28 +425,40 @@ export function buildSrtFromChunks(
       ? audioDuration
       : null;
 
-  let cues = groupWordsIntoCaptions(chunks, safeMaxWords, scaledMaxDuration);
+  let cues = groupWordsIntoCaptions(
+    chunks,
+    safeMaxWords,
+    scaledMaxDuration,
+    activeRanges
+  );
 
   if (cues.length === 0 && fallbackText && fallbackText.trim()) {
     const clean = collapseRepeatedClauses(fallbackText);
     if (clean && !PHANTOM_HALLUCINATION_REGEX.test(clean)) {
       const words = clean.split(/\s+/).filter(Boolean);
+      const fallbackStart = activeRanges?.[0]?.start ?? 0;
+      const fallbackEndLimit =
+        activeRanges?.[0]?.end ?? audioDuration ?? 4;
       const totalSpan = Math.max(
         0.8,
-        Math.min(audioDuration ?? 4, Math.max(1.5, words.length * 0.35))
+        Math.min(
+          fallbackEndLimit - fallbackStart,
+          Math.max(1.5, words.length * 0.35)
+        )
       );
       const perWord = totalSpan / Math.max(1, words.length);
       const syntheticWordChunks: WhisperChunk[] = words.map((w, idx) => ({
         text: w,
         timestamp: [
-          Number((idx * perWord).toFixed(2)),
-          Number(((idx + 1) * perWord).toFixed(2)),
+          Number((fallbackStart + idx * perWord).toFixed(2)),
+          Number((fallbackStart + (idx + 1) * perWord).toFixed(2)),
         ],
       }));
       cues = groupWordsIntoCaptions(
         syntheticWordChunks,
         safeMaxWords,
-        scaledMaxDuration
+        scaledMaxDuration,
+        activeRanges
       );
     }
   }

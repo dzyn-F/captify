@@ -31,7 +31,11 @@ import {
   regroupSegmentsByWordCount,
   type WhisperChunk,
 } from './utils/captionsParser';
-import { extractMono16kAudio } from './utils/audioExtractor';
+import {
+  extractTimelineMono16kAudio,
+  type TimelineAudioRange,
+  type TimelineAudioSourceClip,
+} from './utils/audioExtractor';
 
 interface EditorSnapshot {
   segments: TranscriptSegment[];
@@ -87,7 +91,7 @@ export default function App() {
     chunks: WhisperChunk[];
     text: string;
     durationSeconds: number;
-    timelineOffset: number;
+    activeRanges: TimelineAudioRange[];
     baseName: string;
   } | null>(null);
   const sourceSegmentsRef = useRef<TranscriptSegment[] | null>(null);
@@ -396,6 +400,38 @@ export default function App() {
   const transcribe = async (language: string): Promise<void> => {
     if (isTranscribing) return;
 
+    const timelineVideoSources: TimelineAudioSourceClip[] =
+      timelineVideoClips.length > 0
+        ? [...timelineVideoClips]
+            .sort((a, b) => a.start - b.start)
+            .map((clip) => {
+              const media = mediaClips.find((m) => m.id === clip.mediaId);
+              return {
+                file: media?.file,
+                url: clip.videoUrl,
+                start: clip.start,
+                end: clip.end,
+                sourceOffset: clip.sourceOffset ?? 0,
+              };
+            })
+        : [];
+
+    const timelineAudioSources: TimelineAudioSourceClip[] =
+      timelineAudioClips.length > 0
+        ? [...timelineAudioClips]
+            .sort((a, b) => a.start - b.start)
+            .map((clip) => {
+              const track = audioTracks.find((a) => a.id === clip.audioId);
+              return {
+                file: track?.file,
+                url: clip.audioUrl,
+                start: clip.start,
+                end: clip.end,
+                sourceOffset: clip.sourceOffset ?? 0,
+              };
+            })
+        : [];
+
     const selectedTimelineClip = selectedVideoClipId
       ? timelineVideoClips.find((c) => c.id === selectedVideoClipId)
       : undefined;
@@ -405,7 +441,32 @@ export default function App() {
         ? mediaClips.find((m) => m.id === selectedTimelineClip.mediaId)
         : undefined) ?? activeMedia;
 
-    if (!targetMedia || (!targetMedia.file && !targetMedia.videoUrl)) {
+    const fallbackSourceClips: TimelineAudioSourceClip[] =
+      timelineVideoSources.length > 0
+        ? timelineVideoSources
+        : timelineAudioSources.length > 0
+        ? timelineAudioSources
+        : targetMedia && (targetMedia.file || targetMedia.videoUrl)
+        ? [
+            {
+              file: targetMedia.file,
+              url: targetMedia.videoUrl,
+              start: 0,
+              sourceOffset: 0,
+            },
+          ]
+        : activeAudio && (activeAudio.file || activeAudio.audioUrl)
+        ? [
+            {
+              file: activeAudio.file,
+              url: activeAudio.audioUrl,
+              start: 0,
+              sourceOffset: 0,
+            },
+          ]
+        : [];
+
+    if (fallbackSourceClips.length === 0) {
       setTranscribeError('No video selected. Import and select a video clip first.');
       setTranscribeStatus(null);
       setTranscribeProgress(null);
@@ -428,14 +489,26 @@ export default function App() {
     setSrtDownloadUrl(null);
     setTranscribeError(null);
     setTranscribeProgress(0);
-    setTranscribeStatus('Extracting 16 kHz mono audio...');
+    setTranscribeStatus(
+      timelineVideoSources.length > 0
+        ? 'Extracting 16 kHz audio from timeline clips...'
+        : 'Extracting 16 kHz mono audio...'
+    );
     setIsTranscribing(true);
 
     try {
-      const { audio, durationSeconds } = await extractMono16kAudio({
-        file: targetMedia.file,
-        url: targetMedia.videoUrl,
-      });
+      let extracted;
+      try {
+        extracted = await extractTimelineMono16kAudio(fallbackSourceClips);
+      } catch (primaryErr) {
+        if (timelineVideoSources.length > 0 && timelineAudioSources.length > 0) {
+          extracted = await extractTimelineMono16kAudio(timelineAudioSources);
+        } else {
+          throw primaryErr;
+        }
+      }
+
+      const { audio, durationSeconds, activeRanges } = extracted;
 
       if (!transcribeWorkerRef.current) {
         transcribeWorkerRef.current = new Worker(
@@ -502,45 +575,40 @@ export default function App() {
             requestId,
             audio,
             language: whisperLang,
+            activeRanges,
           },
           [audio.buffer]
         );
       });
 
-      const { srtText, segments: parsedSegments } = buildSrtFromChunks(
+      const { srtText, segments: timelineSegments } = buildSrtFromChunks(
         result.chunks,
         result.text,
         durationSeconds,
-        styleConfig.wordsPerCaption
+        styleConfig.wordsPerCaption,
+        activeRanges
       );
 
-      if (parsedSegments.length === 0 || !srtText) {
+      if (timelineSegments.length === 0 || !srtText) {
         throw new Error('No speech was detected in this video.');
       }
 
-      const matchingTimelineClip =
-        selectedTimelineClip ??
-        timelineVideoClips.find((c) => c.mediaId === targetMedia.id);
+      const rawBaseTitle =
+        targetMedia?.title ||
+        timelineVideoClips[0]?.title ||
+        timelineAudioClips[0]?.title ||
+        projectName ||
+        'captions';
+      const baseName =
+        rawBaseTitle
+          .replace(/\s*\((9:16|4:5|1:1)\)\s*$/i, '')
+          .replace(/\.[^.]+$/, '') || 'captions';
 
-      const timelineOffset = matchingTimelineClip
-        ? Math.max(
-            0,
-            matchingTimelineClip.start - (matchingTimelineClip.sourceOffset ?? 0)
-          )
-        : 0;
-
-      const timelineSegments = parsedSegments.map((seg) => ({
-        ...seg,
-        start: Number((seg.start + timelineOffset).toFixed(2)),
-        end: Number((seg.end + timelineOffset).toFixed(2)),
-      }));
-
-      const baseName = targetMedia.title.replace(/\.[^.]+$/, '') || 'captions';
       lastAsrSourceRef.current = {
         chunks: result.chunks,
         text: result.text,
         durationSeconds,
-        timelineOffset,
+        activeRanges,
         baseName,
       };
       sourceSegmentsRef.current = null;
@@ -812,14 +880,11 @@ export default function App() {
           src.chunks,
           src.text,
           src.durationSeconds,
-          nextWordCount
+          nextWordCount,
+          src.activeRanges
         );
         if (parsedSegments.length > 0 && srtText) {
-          nextSegments = parsedSegments.map((seg) => ({
-            ...seg,
-            start: Number((seg.start + src.timelineOffset).toFixed(2)),
-            end: Number((seg.end + src.timelineOffset).toFixed(2)),
-          }));
+          nextSegments = parsedSegments;
           if (srtUrlRef.current) {
             URL.revokeObjectURL(srtUrlRef.current);
           }
