@@ -122,12 +122,20 @@ export const CenterStageCanvas: React.FC<CenterStageCanvasProps> = ({
   const aspectClass =
     aspectRatio === '9:16'
       ? 'aspect-[9/16]'
+      : aspectRatio === '16:9'
+      ? 'aspect-video'
       : aspectRatio === '4:5'
       ? 'aspect-[4/5]'
       : 'aspect-square';
 
   const ratioNumeric =
-    aspectRatio === '9:16' ? 9 / 16 : aspectRatio === '4:5' ? 4 / 5 : 1;
+    aspectRatio === '9:16'
+      ? 9 / 16
+      : aspectRatio === '16:9'
+      ? 16 / 9
+      : aspectRatio === '4:5'
+      ? 4 / 5
+      : 1;
 
   const fittedStageStyle = (() => {
     const { width, height } = stageBounds;
@@ -467,6 +475,7 @@ export const CenterStageCanvas: React.FC<CenterStageCanvasProps> = ({
               className="bg-[#131722] border border-[#1E2433] hover:border-[#2E374D] rounded-md px-2 py-1 text-[11px] font-mono-tabular text-slate-200 outline-none cursor-pointer"
             >
               <option value="9:16">9:16</option>
+              <option value="16:9">16:9</option>
               <option value="4:5">4:5</option>
               <option value="1:1">1:1</option>
             </select>

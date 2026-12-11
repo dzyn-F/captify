@@ -23,7 +23,7 @@ export type RailTab =
 
 export type CaptionAlignment = 'left' | 'center' | 'right';
 
-export type AspectRatioOption = '9:16' | '4:5' | '1:1';
+export type AspectRatioOption = '9:16' | '16:9' | '4:5' | '1:1';
 
 export type CaptionAnimationType =
   | 'word-bounce'

@@ -1,8 +1,10 @@
 import { CaptionStyleConfig, TranscriptSegment } from '../types/editor';
 import { splitWordsIntoLines } from './captionsParser';
 
+type AnyCanvas2DContext = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+
 function drawRoundedRectPath(
-  ctx: CanvasRenderingContext2D,
+  ctx: AnyCanvas2DContext,
   x: number,
   y: number,
   w: number,
@@ -23,17 +25,33 @@ function drawRoundedRectPath(
   ctx.closePath();
 }
 
+function getSourceDimensions(source: CanvasImageSource): { width: number; height: number } {
+  if (typeof HTMLVideoElement !== 'undefined' && source instanceof HTMLVideoElement) {
+    return { width: source.videoWidth, height: source.videoHeight };
+  }
+  if (typeof VideoFrame !== 'undefined' && source instanceof VideoFrame) {
+    return {
+      width: source.displayWidth || source.codedWidth,
+      height: source.displayHeight || source.codedHeight,
+    };
+  }
+  const sized = source as { width?: number; height?: number };
+  return {
+    width: typeof sized.width === 'number' ? sized.width : 0,
+    height: typeof sized.height === 'number' ? sized.height : 0,
+  };
+}
+
 export function drawVideoFrameContain(
-  ctx: CanvasRenderingContext2D,
-  video: HTMLVideoElement,
+  ctx: AnyCanvas2DContext,
+  source: CanvasImageSource,
   canvasWidth: number,
   canvasHeight: number
 ) {
   ctx.fillStyle = '#000000';
   ctx.fillRect(0, 0, canvasWidth, canvasHeight);
 
-  const vw = video.videoWidth;
-  const vh = video.videoHeight;
+  const { width: vw, height: vh } = getSourceDimensions(source);
   if (!vw || !vh) return;
 
   const scale = Math.min(canvasWidth / vw, canvasHeight / vh);
@@ -42,7 +60,7 @@ export function drawVideoFrameContain(
   const drawX = (canvasWidth - drawW) / 2;
   const drawY = (canvasHeight - drawH) / 2;
 
-  ctx.drawImage(video, drawX, drawY, drawW, drawH);
+  ctx.drawImage(source, drawX, drawY, drawW, drawH);
 }
 
 interface PositionedWord {
@@ -59,10 +77,10 @@ interface MeasuredLine {
 }
 
 function setCanvasLetterSpacing(
-  ctx: CanvasRenderingContext2D,
+  ctx: AnyCanvas2DContext,
   letterSpacingPx: number
 ): boolean {
-  const extCtx = ctx as CanvasRenderingContext2D & { letterSpacing?: string };
+  const extCtx = ctx as AnyCanvas2DContext & { letterSpacing?: string };
   if ('letterSpacing' in extCtx) {
     extCtx.letterSpacing = `${letterSpacingPx}px`;
     return true;
@@ -71,7 +89,7 @@ function setCanvasLetterSpacing(
 }
 
 function measureTextWithSpacing(
-  ctx: CanvasRenderingContext2D,
+  ctx: AnyCanvas2DContext,
   text: string,
   letterSpacingPx: number,
   nativeSpacingSupported: boolean
@@ -88,7 +106,7 @@ function measureTextWithSpacing(
 }
 
 function drawTextRun(
-  ctx: CanvasRenderingContext2D,
+  ctx: AnyCanvas2DContext,
   text: string,
   x: number,
   y: number,
@@ -117,24 +135,100 @@ function drawTextRun(
   }
 }
 
-export async function ensureCaptionFontsLoaded(fontFamily: string): Promise<void> {
-  if (typeof document === 'undefined' || !document.fonts) return;
-  try {
-    await Promise.race([
-      Promise.all([
-        document.fonts.ready,
-        document.fonts.load(`800 48px ${fontFamily}`),
-        document.fonts.load(`700 48px ${fontFamily}`),
-      ]),
-      new Promise((resolve) => setTimeout(resolve, 1500)),
-    ]);
-  } catch {
-    // Non-fatal: system fallback font will be used if font loading fails
+export const STUDIO_GOOGLE_FONTS_CSS_URL =
+  'https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700;800&family=Bricolage+Grotesque:wght@600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Oswald:wght@600;700&family=Outfit:wght@500;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap';
+
+let workerFontsInitPromise: Promise<void> | null = null;
+
+function extractPrimaryFontName(fontFamily: string): string {
+  const first = fontFamily.split(',')[0] ?? '';
+  return first.replace(/["']/g, '').trim().toLowerCase();
+}
+
+export async function ensureWorkerCaptionFontsLoaded(
+  fontFamily: string
+): Promise<void> {
+  const workerFonts = (self as unknown as { fonts?: FontFaceSet }).fonts;
+  if (!workerFonts || typeof FontFace === 'undefined') return;
+
+  if (!workerFontsInitPromise) {
+    workerFontsInitPromise = (async () => {
+      try {
+        const res = await fetch(STUDIO_GOOGLE_FONTS_CSS_URL);
+        if (!res.ok) return;
+        const css = await res.text();
+        const targetPrimary = extractPrimaryFontName(fontFamily);
+
+        const blocks = css.match(/@font-face\s*\{[^}]+\}/g) ?? [];
+        const loadPromises: Promise<void>[] = [];
+
+        for (const block of blocks) {
+          const familyMatch = block.match(/font-family:\s*([^;]+);/i);
+          const srcMatch = block.match(/src:\s*(url\([^)]+\)[^;]*);/i);
+          if (!familyMatch || !srcMatch) continue;
+
+          const cleanFamily = familyMatch[1].replace(/["']/g, '').trim();
+          // Load matching font family immediately (and skip unused families unless needed)
+          if (targetPrimary && cleanFamily.toLowerCase() !== targetPrimary) {
+            continue;
+          }
+
+          const weightMatch = block.match(/font-weight:\s*([^;]+);/i);
+          const styleMatch = block.match(/font-style:\s*([^;]+);/i);
+          const rangeMatch = block.match(/unicode-range:\s*([^;]+);/i);
+
+          const descriptors: FontFaceDescriptors = {
+            weight: weightMatch ? weightMatch[1].trim() : '400',
+            style: styleMatch ? styleMatch[1].trim() : 'normal',
+            ...(rangeMatch ? { unicodeRange: rangeMatch[1].trim() } : {}),
+          };
+
+          const face = new FontFace(cleanFamily, srcMatch[1].trim(), descriptors);
+          loadPromises.push(
+            face
+              .load()
+              .then((loaded) => {
+                workerFonts.add(loaded);
+              })
+              .catch(() => {})
+          );
+        }
+
+        await Promise.race([
+          Promise.all(loadPromises),
+          new Promise<void>((resolve) => setTimeout(resolve, 2500)),
+        ]);
+      } catch {
+        // Non-fatal: falls back to system fonts in offline environments
+      }
+    })();
   }
+
+  await workerFontsInitPromise;
+}
+
+export async function ensureCaptionFontsLoaded(fontFamily: string): Promise<void> {
+  if (typeof document !== 'undefined' && document.fonts) {
+    try {
+      await Promise.race([
+        Promise.all([
+          document.fonts.ready,
+          document.fonts.load(`800 48px ${fontFamily}`),
+          document.fonts.load(`700 48px ${fontFamily}`),
+        ]),
+        new Promise((resolve) => setTimeout(resolve, 1500)),
+      ]);
+    } catch {
+      // Non-fatal: system fallback font will be used if font loading fails
+    }
+    return;
+  }
+
+  await ensureWorkerCaptionFontsLoaded(fontFamily);
 }
 
 export function renderCaptionOnCanvas(
-  ctx: CanvasRenderingContext2D,
+  ctx: AnyCanvas2DContext,
   segment: TranscriptSegment,
   currentTime: number,
   styleConfig: CaptionStyleConfig,
@@ -248,7 +342,7 @@ export function renderCaptionOnCanvas(
 
   let layout = measureAllLines(fontSizePx);
   if (layout.maxLineWidth > maxContentWidth && layout.maxLineWidth > 0) {
-    const shrinkFactor = Math.max(0.55, maxContentWidth / layout.maxLineWidth);
+    const shrinkFactor = Math.max(0.25, maxContentWidth / layout.maxLineWidth);
     fontSizePx = fontSizePx * shrinkFactor;
     layout = measureAllLines(fontSizePx);
   }

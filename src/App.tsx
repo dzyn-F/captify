@@ -631,7 +631,7 @@ export default function App() {
         'captions';
       const baseName =
         rawBaseTitle
-          .replace(/\s*\((9:16|4:5|1:1)\)\s*$/i, '')
+          .replace(/\s*\((9:16|16:9|4:5|1:1)\)\s*$/i, '')
           .replace(/\.[^.]+$/, '') || 'captions';
 
       lastAsrSourceRef.current = {
@@ -1461,6 +1461,7 @@ export default function App() {
         timelineVideoClips={timelineVideoClips}
         mediaClips={mediaClips}
         timelineAudioClips={timelineAudioClips}
+        audioTracks={audioTracks}
         activeAudio={activeAudio}
       />
     </div>
